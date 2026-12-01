@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+*.db
+*.db-*
+.env
+# never commit real bank exports
+*.csv
+!test/fixtures/*.csv
