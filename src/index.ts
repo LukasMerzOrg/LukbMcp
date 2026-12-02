@@ -33,7 +33,7 @@ async function main() {
         oauthMetadata: meta as any,
         resourceServerUrl: resourceUrl,
         resourceName: "LUKB Finance MCP",
-        scopesSupported: config.auth.requiredScopes.length ? config.auth.requiredScopes : undefined,
+        scopesSupported: config.auth.scopes,
       } as any),
     );
     mcpMiddleware.unshift(

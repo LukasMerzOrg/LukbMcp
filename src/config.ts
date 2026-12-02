@@ -38,6 +38,8 @@ export const config = {
     /** Optional allow-list of `sub` / `preferred_username` values. */
     allowedSubjects: list("OIDC_ALLOWED_SUBJECTS"),
     requiredScopes: list("OIDC_REQUIRED_SCOPES"),
+    /** Scopes advertised to clients (RFC 9728 scopes_supported) — must be allowed on the OIDC client. */
+    scopes: list("OIDC_SCOPES").length ? list("OIDC_SCOPES") : ["openid", "profile", "offline_access"],
   },
 
   upload: {
