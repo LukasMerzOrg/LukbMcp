@@ -8,8 +8,8 @@ jobs:
   test:
     runs-on: self-hosted
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck
@@ -18,13 +18,19 @@ jobs:
   image:
     needs: test
     if: github.event_name == 'push'
-    runs-on: self-hosted
+    # GitHub-hosted: the self-hosted runner containers have no Docker daemon
+    runs-on: ubuntu-latest
     permissions: { contents: read, packages: write }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
         with: { registry: ghcr.io, username: "${{ github.actor }}", password: "${{ secrets.GITHUB_TOKEN }}" }
       - uses: docker/build-push-action@v6
         with:
           push: true
-          tags: ghcr.io/lukasmerzorg/lukbmcp:latest
+          tags: |
+            ghcr.io/lukasmerzorg/lukbmcp:latest
+            ghcr.io/lukasmerzorg/lukbmcp:sha-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
