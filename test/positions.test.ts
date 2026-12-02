@@ -60,3 +60,16 @@ describe("transfer matching", () => {
     expect(matchTransfers(db).matched).toBe(0); // idempotent
   });
 });
+
+describe("delete import", () => {
+  it("removes an import completely and allows re-import", async () => {
+    const { deleteImport } = await import("../src/services.js");
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO accounts (key,name,type) VALUES ('a','A','checking'), ('b','B','checking')").run();
+    const r1 = importStatement(db, { accountId: 1, text: statement, via: "upload" });
+    expect(deleteImport(db, r1.importId!).transactions_deleted).toBe(12);
+    expect((db.prepare("SELECT COUNT(*) n FROM balance_snapshots WHERE account_id = 1").get() as { n: number }).n).toBe(0);
+    const r2 = importStatement(db, { accountId: 2, text: statement, via: "upload" });
+    expect(r2.rowsNew).toBe(12);
+  });
+});

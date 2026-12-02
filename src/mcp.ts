@@ -12,6 +12,7 @@ import {
   acceptSuggestions,
   balanceHistory,
   latestBalances,
+  deleteImport,
   listTransactions,
   matchTransfers,
   mortgageOverview,
@@ -141,6 +142,31 @@ export function createMcpServer(db: DB, ro: DB): McpServer {
       const { newTransactionIds: _all, ...rest } = report;
       return ok({ ...rest, uncategorizedIds: open.slice(0, 100), uncategorizedIdsTruncated: open.length > 100 });
     },
+  );
+
+  server.registerTool(
+    "list_imports",
+    { title: "List imports", description: "Recent imports with account, file, counts and balance check.", inputSchema: { limit: z.number().int().max(200).optional() }, annotations: { readOnlyHint: true } },
+    async ({ limit }) =>
+      ok({
+        imports: db
+          .prepare(
+            `SELECT i.id, a.key AS account, i.source, i.filename, i.rows_total, i.rows_new, i.rows_dup, i.balance_ok, i.via, i.imported_at
+             FROM imports i JOIN accounts a ON a.id = i.account_id ORDER BY i.id DESC LIMIT ?`,
+          )
+          .all(limit ?? 50) as Json,
+      }),
+  );
+
+  server.registerTool(
+    "delete_import",
+    {
+      title: "Undo an import",
+      description: "Delete everything an import wrote (transactions, holdings snapshot, uploaded-file entry) and rebuild the account's balances. Use to fix an import into the wrong account. Manual/Claude categorisations on those rows are lost.",
+      inputSchema: { import_ids: z.array(z.number().int()).min(1) },
+      annotations: { destructiveHint: true },
+    },
+    async ({ import_ids }) => ok({ results: import_ids.map((id) => deleteImport(db, id)) }),
   );
 
   server.registerTool(

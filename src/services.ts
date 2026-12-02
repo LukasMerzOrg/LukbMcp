@@ -424,3 +424,45 @@ export function matchTransfers(db: DB, days = 3) {
   })();
   return { matched };
 }
+
+// ---------------------------------------------------------------- undo imports
+
+/**
+ * Remove everything an import wrote: its transactions (incl. transfer pairing on
+ * the counterpart), holdings snapshot, the import record and the uploaded file
+ * entry, then rebuild the account's end-of-day balances from what remains.
+ */
+export function deleteImport(db: DB, importId: number) {
+  const imp = db.prepare("SELECT id, account_id, source, filename FROM imports WHERE id = ?").get(importId) as
+    | { id: number; account_id: number; source: string; filename: string | null }
+    | undefined;
+  if (!imp) throw new Error(`No import #${importId}`);
+  let tx = 0;
+  let holdings = 0;
+  db.transaction(() => {
+    const ids = (db.prepare("SELECT id FROM transactions WHERE import_id = ?").all(importId) as Array<{ id: number }>).map((r) => r.id);
+    // undo transfer pairing on counterparts in other imports
+    const unpair = db.prepare(
+      "UPDATE transactions SET category_id = NULL, category_source = NULL, note = NULL WHERE note = 'transfer:' || ? AND category_source = 'transfer'",
+    );
+    for (const id of ids) unpair.run(id);
+    db.prepare("UPDATE trades SET transaction_id = NULL WHERE transaction_id IN (SELECT id FROM transactions WHERE import_id = ?)").run(importId);
+    tx = db.prepare("DELETE FROM transactions WHERE import_id = ?").run(importId).changes;
+    if (imp.source === "lukb-positionen") {
+      const day = db.prepare("SELECT substr(imported_at,1,10) d FROM imports WHERE id = ?").get(importId) as { d: string };
+      holdings = db.prepare("DELETE FROM holdings WHERE account_id = ? AND date = ?").run(imp.account_id, day.d).changes;
+      db.prepare("DELETE FROM balance_snapshots WHERE account_id = ? AND date = ? AND source = 'holdings'").run(imp.account_id, day.d);
+    }
+    db.prepare("DELETE FROM inbox_files WHERE message LIKE ?").run(`import #${importId}:%`);
+    db.prepare("DELETE FROM imports WHERE id = ?").run(importId);
+    // rebuild csv balance snapshots for the account from remaining bookings
+    db.prepare("DELETE FROM balance_snapshots WHERE account_id = ? AND source = 'csv'").run(imp.account_id);
+    db.prepare(
+      `INSERT INTO balance_snapshots (account_id, date, balance_cents, source)
+       SELECT t.account_id, t.booking_date, t.balance_cents, 'csv' FROM transactions t
+       WHERE t.account_id = ? AND t.balance_cents IS NOT NULL
+         AND t.id = (SELECT MAX(x.id) FROM transactions x WHERE x.account_id = t.account_id AND x.booking_date = t.booking_date AND x.balance_cents IS NOT NULL)`,
+    ).run(imp.account_id);
+  })();
+  return { import_id: importId, filename: imp.filename, transactions_deleted: tx, holdings_deleted: holdings };
+}
