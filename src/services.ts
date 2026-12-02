@@ -260,8 +260,10 @@ export function netWorth(db: DB, asOf?: string) {
     credit_cards: creditCards,
     mortgages,
     other,
-    net_worth_excl_property: Math.round((liquid + invested + creditCards + mortgages + other) * 100) / 100,
-    note: "Property values are not tracked; mortgages are counted as liabilities. Add an 'other' account with a manual balance for property value if you want it included.",
+    net_worth: Math.round((liquid + invested + creditCards + mortgages + other) * 100) / 100,
+    note: other
+      ? "Includes 'other' accounts (e.g. property value as recorded manually); mortgages are liabilities."
+      : "Property value not recorded; add an 'other' account with record_balance to include it. Mortgages are liabilities.",
     accounts: balances,
   };
 }

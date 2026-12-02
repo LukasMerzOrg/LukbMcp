@@ -70,7 +70,7 @@ function render(d: Data) {
     kpi("Einnahmen (Monat)", chf(t.income, 0), `Vormonat ${chf(d.previous_month.totals.income, 0)}`),
     kpi("Ausgaben (Monat)", chf(t.spending, 0), `Vormonat ${chf(d.previous_month.totals.spending, 0)}`),
     kpi("Sparquote", t.savings_rate == null ? "–" : `${t.savings_rate}%`, `Cashflow ${chf(t.net_cashflow, 0)}`, (t.net_cashflow ?? 0) >= 0 ? "pos" : "neg"),
-    kpi("Nettovermögen", chf(nw.net_worth_excl_property, 0), `Hypotheken ${chf(nw.mortgages, 0)}`),
+    kpi("Nettovermögen", chf(nw.net_worth, 0), `Hypotheken ${chf(nw.mortgages, 0)}`),
   );
   const uncategorized = t.uncategorized_count
     ? h("div", { class: "notice" }, `${t.uncategorized_count} Buchungen diesen Monat ohne Kategorie. `, h("button", { onclick: () => app.sendMessage({ role: "user", content: [{ type: "text", text: "Bitte die unkategorisierten Buchungen kategorisieren." }] }) }, "Claude fragen"))
