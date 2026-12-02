@@ -63,6 +63,9 @@ export function uploadRouter(db: DB) {
     const results: unknown[] = [];
     const newIds: number[] = [];
     for (const f of files) {
+      // multer decodes multipart filenames as latin1; browsers send UTF-8
+      const fixed = Buffer.from(f.originalname, "latin1").toString("utf8");
+      if (!fixed.includes("\uFFFD")) f.originalname = fixed;
       const sha = crypto.createHash("sha256").update(f.buffer).digest("hex");
       const safe = f.originalname.replace(/[^\w.\-]+/g, "_").slice(-120);
       const stored = path.join(config.inboxDir, `${new Date().toISOString().slice(0, 10)}_${sha.slice(0, 8)}_${safe}`);
