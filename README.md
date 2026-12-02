@@ -43,8 +43,7 @@ identity_providers:
         client_name: 'Claude · Finance MCP'
         client_secret: '$pbkdf2-sha512$...'          # authelia crypto hash generate pbkdf2
         public: false
-        authorization_policy: 'two_factor'
-        consent_mode: 'implicit'
+        authorization_policy: 'finance_only_lukas'   # see authorization_policies below
         redirect_uris:
           - 'https://claude.ai/api/mcp/auth_callback'
           - 'https://claude.com/api/mcp/auth_callback'
@@ -59,6 +58,21 @@ identity_providers:
         access_token_signed_response_alg: 'RS256'   # JWT access tokens, verified locally via JWKS
         token_endpoint_auth_method: 'client_secret_post'
 ```
+
+Restrict the client to your user (Authelia's `sub` is an opaque UUID, so this is simpler than `OIDC_ALLOWED_SUBJECTS`):
+
+```yaml
+identity_providers:
+  oidc:
+    authorization_policies:
+      finance_only_lukas:
+        default_policy: 'deny'
+        rules:
+          - policy: 'two_factor'
+            subject: 'user:lukas'
+```
+
+If Authelia is served under a path (`server.address: tcp://0.0.0.0:9091/authelia`), the issuer includes it: `OIDC_ISSUER=https://auth.merz.tools/authelia`. JWT access tokens and `requested_audience_mode` need Authelia ≥ 4.39.
 
 If you'd rather keep opaque access tokens, leave out `access_token_signed_response_alg`. Then register a second confidential client for introspection and set `OIDC_INTROSPECTION_CLIENT_ID` and `OIDC_INTROSPECTION_CLIENT_SECRET`.
 
