@@ -13,6 +13,7 @@ import {
   balanceHistory,
   latestBalances,
   listTransactions,
+  matchTransfers,
   mortgageOverview,
   netWorth,
   portfolio,
@@ -404,6 +405,16 @@ export function createMcpServer(db: DB, ro: DB): McpServer {
       db.prepare("UPDATE transactions SET rule_id = NULL WHERE rule_id = ?").run(id);
       return ok({ deleted: db.prepare("DELETE FROM rules WHERE id = ?").run(id).changes });
     },
+  );
+
+  server.registerTool(
+    "match_transfers",
+    {
+      title: "Match own transfers",
+      description: "Pair same-amount debit/credit bookings between own accounts (±days) and mark both as Umbuchung. Runs automatically after each import; never touches Claude/manual categories.",
+      inputSchema: { days: z.number().int().min(0).max(10).optional() },
+    },
+    async ({ days }) => ok(matchTransfers(db, days ?? 3)),
   );
 
   server.registerTool(

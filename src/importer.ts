@@ -3,6 +3,7 @@ import type { DB } from "./db.js";
 import { detectParser } from "./parsers/index.js";
 import { normalisePayee } from "./parsers/lukb.js";
 import { applyRules } from "./rules.js";
+import { matchTransfers } from "./services.js";
 
 export interface ImportOptions {
   accountId: number;
@@ -24,8 +25,11 @@ export interface ImportReport {
   balanceCheck?: { ok: boolean; mismatches: number };
   closingBalance?: { date: string; chf: number };
   categorizedByRules: number;
+  transfersMatched?: number;
   uncategorized: number;
   newTransactionIds: number[];
+  /** Position statements: snapshot written instead of bookings. */
+  holdings?: { asOf: string; positions: number; marketValue: number; costBasis: number | null };
   warnings: string[];
 }
 
@@ -37,14 +41,15 @@ export function dedupeKey(t: { bookingDate: string; bankRef?: string; amountCent
 }
 
 export function importStatement(db: DB, opts: ImportOptions): ImportReport {
-  const account = db.prepare("SELECT id, key, name, currency FROM accounts WHERE id = ?").get(opts.accountId) as
-    | { id: number; key: string; name: string; currency: string }
+  const account = db.prepare("SELECT id, key, name, type, currency FROM accounts WHERE id = ?").get(opts.accountId) as
+    | { id: number; key: string; name: string; type: string; currency: string }
     | undefined;
   if (!account) throw new Error(`Unknown account id ${opts.accountId}`);
 
   const parser = detectParser(opts.text, opts.parser);
-  if (!parser) throw new Error("Unrecognised file format. Supported: LUKB Kontoauszug CSV.");
+  if (!parser) throw new Error("Unrecognised file format. Supported: LUKB Kontoauszug CSV, LUKB Positionen CSV.");
   const parsed = parser.parse(opts.text);
+  if (parsed.holdings) return importHoldings(db, account, parser.id, parsed, opts);
   if (parsed.currency !== account.currency) {
     parsed.warnings.push(`File currency ${parsed.currency} differs from account currency ${account.currency}`);
   }
@@ -105,8 +110,58 @@ export function importStatement(db: DB, opts: ImportOptions): ImportReport {
   })();
 
   const res = ids.length ? applyRules(db, { ids }) : { matched: 0, unmatched: 0 };
+  const transfers = ids.length ? matchTransfers(db).matched : 0;
   base.newTransactionIds = ids;
   base.categorizedByRules = res.matched;
-  base.uncategorized = res.unmatched;
+  base.transfersMatched = transfers;
+  base.uncategorized = ids.length
+    ? (db.prepare(`SELECT COUNT(*) n FROM transactions WHERE category_id IS NULL AND id IN (${ids.map(() => "?").join(",")})`).get(...ids) as { n: number }).n
+    : 0;
   return base;
+}
+
+function importHoldings(
+  db: DB,
+  account: { id: number; key: string; type: string },
+  parserId: string,
+  parsed: import("./parsers/types.js").ParseResult,
+  opts: ImportOptions,
+): ImportReport {
+  if (!["investment", "pillar3a"].includes(account.type)) {
+    throw new Error(`Position statement needs an investment or pillar3a account; "${account.key}" is ${account.type}`);
+  }
+  const holdings = parsed.holdings ?? [];
+  const asOf = parsed.asOf ?? new Date().toISOString().slice(0, 10);
+  const total = holdings.reduce((s, h) => s + h.marketValueCents, 0);
+  const cost = holdings.every((h) => h.costBasisCents != null) ? holdings.reduce((s, h) => s + (h.costBasisCents ?? 0), 0) : null;
+  const report: ImportReport = {
+    parser: parserId,
+    account: account.key,
+    rowsTotal: holdings.length,
+    rowsNew: holdings.length,
+    rowsDuplicate: 0,
+    categorizedByRules: 0,
+    uncategorized: 0,
+    newTransactionIds: [],
+    holdings: { asOf, positions: holdings.length, marketValue: total / 100, costBasis: cost == null ? null : cost / 100 },
+    warnings: parsed.warnings,
+  };
+  if (opts.dryRun) return report;
+  db.transaction(() => {
+    db.prepare("DELETE FROM holdings WHERE account_id = ? AND date = ?").run(account.id, asOf);
+    const ins = db.prepare(
+      `INSERT INTO holdings (account_id, date, isin, symbol, name, asset_class, quantity, price, currency, market_value_cents, cost_basis_cents)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
+    );
+    for (const h of holdings)
+      ins.run(account.id, asOf, h.isin ?? null, h.symbol ?? null, h.name, h.assetClass, h.quantity, h.price ?? null, h.currency, h.marketValueCents, h.costBasisCents ?? null);
+    db.prepare(
+      "INSERT INTO balance_snapshots (account_id, date, balance_cents, source) VALUES (?,?,?,'holdings') ON CONFLICT(account_id, date, source) DO UPDATE SET balance_cents = excluded.balance_cents",
+    ).run(account.id, asOf, total);
+    const imp = db
+      .prepare("INSERT INTO imports (account_id, source, filename, file_sha256, rows_total, rows_new, rows_dup, balance_ok, via) VALUES (?,?,?,?,?,?,?,NULL,?)")
+      .run(account.id, parserId, opts.filename ?? null, crypto.createHash("sha256").update(opts.text).digest("hex"), holdings.length, holdings.length, 0, opts.via);
+    report.importId = Number(imp.lastInsertRowid);
+  })();
+  return report;
 }

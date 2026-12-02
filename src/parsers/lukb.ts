@@ -18,13 +18,16 @@ const TYPE_MAP: Array<[RegExp, string]> = [
   [/^Warenbez\.\/Dienstleist\. Ausl\./i, "card_foreign"],
   [/^Warenbezug\/Dienstleistung/i, "card"],
   [/^Gutschrift Kartentransaktion/i, "refund"],
-  [/^Bargeldbezug|^Geldautomat|^Bancomat/i, "cash"],
+  [/^Bargeldbezug|^Geldautomat|^Bancomat|^Geldbezug/i, "cash"],
+  [/^Einzahlung Bancomat/i, "cash_deposit"],
+  [/^Zinszahlung|^Zinsen|^Spesen|^Gebühr|^Kontoführung|Fee/i, "bank_fee_interest"],
+  [/^Kauf \(Emission\)|^Verkauf \(R.cknahme\)|^Wiederanlage|^Bardividende|^Fondssparplangeb/i, "fund"],
+  [/Darlehen/i, "loan"],
   [/^Belastung Dauerauftrag/i, "standing_order"],
   [/^Belastung LSV|^Lastschrift|^eBill.*LSV/i, "direct_debit"],
   [/^Vergütung|^Zahlung|^eBill/i, "payment"],
   [/^Gutschrift/i, "credit"],
   [/^Belastung/i, "debit"],
-  [/^Zins|^Spesen|^Gebühr|^Kontoführung/i, "bank_fee_interest"],
 ];
 
 function normaliseType(raw: string): string {
@@ -69,9 +72,19 @@ interface Extracted {
 export function extractDetails(txType: string, rest: string): Extracted {
   const out: Extracted = {};
 
-  if (txType === "card" || txType === "card_foreign" || (txType === "refund" && /Bezugsort:/.test(rest))) {
+  if (txType === "card" || txType === "card_foreign" || txType === "cash" || txType === "cash_deposit" || (txType === "refund" && /Bezugsort:/.test(rest))) {
+    if (txType === "cash_deposit") {
+      const b = rest.match(/Bancomat:\s*(.*?)\s+Transaktionsdatum:/);
+      out.payee = b ? `Einzahlung ${b[1].trim()}` : "Einzahlung Bancomat";
+      return out;
+    }
     const m = rest.match(/Bezugsort:\s*(.*?)\s+Transaktionsdatum:/);
     if (m) out.payee = m[1].replace(/\s{2,}/g, " ").trim();
+    else {
+      const n = rest.match(/^(.*?)\s+Transaktionsdatum:/);
+      if (n && n[1].trim()) out.payee = n[1].trim();
+    }
+    if (txType === "cash") out.payee = `Bargeld ${out.payee ?? ""}`.trim();
     const d = rest.match(/Transaktionsdatum:\s*(\d{2}\.\d{2}\.\d{2,4})\s*\/\s*(\d{2}:\d{2}(?::\d{2})?)/);
     if (d) {
       out.txDate = parseSwissDate(d[1]);
@@ -120,11 +133,28 @@ export function extractDetails(txType: string, rest: string): Extracted {
     return out;
   }
 
+  if (/^Abrechnungsperiode:/i.test(rest) || txType === "bank_fee_interest") {
+    out.payee = rest.match(/(Swissquote [^,(]+|LUKB [^,(]+)/)?.[1]?.trim();
+    return out;
+  }
+  if (txType === "fund" || txType === "loan") {
+    out.payee = rest.replace(/\s*\(.*$/, "").replace(/,.*$/, "").trim() || undefined;
+    return out;
+  }
+  const fx = rest.match(/^Wechselkurs:\s*([A-Z]{3})\/CHF\s*([\d.]+)\s+Betrag:\s*[A-Z]{3}\s*([\d'.,]+)/);
+  if (fx) {
+    out.payee = `Auslandzahlung ${fx[1]}`;
+    out.origCurrency = fx[1];
+    out.fxRate = Number(fx[2]);
+    out.origAmountCents = parseAmount(fx[3]);
+    return out;
+  }
+
   // payments, standing orders, direct debits, credits: "Name Street 12 1234 City Info: ..."
-  let s = stripInfo(rest);
+  let s = stripInfo(rest.replace(/^\/\s*/, ""));
   s = s.replace(/^LSV\s+\S+\s+/, ""); // "LSV EKB01 Viseca ..."
   s = s.replace(/^Zahlbar durch:.*$/i, "").trim();
-  out.payee = nameBeforeAddress(s);
+  out.payee = s ? nameBeforeAddress(s).replace(/,$/, "") : undefined;
   return out;
 }
 

@@ -33,7 +33,7 @@ export function uploadRouter(db: DB) {
   });
 
   r.get("/api/status", (_req, res) => {
-    const accounts = db.prepare("SELECT key, name, type FROM accounts WHERE is_active = 1 ORDER BY type, key").all();
+    const accounts = db.prepare("SELECT key, name, type, notes FROM accounts WHERE is_active = 1 ORDER BY type, key").all();
     const recent = db
       .prepare(
         `SELECT i.id, a.key AS account, i.filename, i.rows_total, i.rows_new, i.rows_dup, i.balance_ok, i.imported_at, i.via
@@ -53,9 +53,12 @@ export function uploadRouter(db: DB) {
   r.post("/api/upload", upload.array("files"), async (req, res) => {
     const files = (req.files as Express.Multer.File[]) ?? [];
     const accountKey = String(req.body.account ?? "");
+    const inboxOnly = String(req.body.inbox_only ?? "") === "1";
     const account = (accountKey
       ? db.prepare("SELECT id, key FROM accounts WHERE key = ?").get(accountKey)
-      : db.prepare("SELECT id, key FROM accounts WHERE type = 'checking' AND is_active = 1 ORDER BY id LIMIT 1").get()) as { id: number; key: string } | undefined;
+      : inboxOnly
+        ? undefined
+        : db.prepare("SELECT id, key FROM accounts WHERE type = 'checking' AND is_active = 1 ORDER BY id LIMIT 1").get()) as { id: number; key: string } | undefined;
 
     const results: unknown[] = [];
     const newIds: number[] = [];
@@ -82,8 +85,9 @@ export function uploadRouter(db: DB) {
         continue;
       }
       if (!account) {
-        db.prepare("UPDATE inbox_files SET message = ? WHERE id = ?").run("No account configured", inboxId);
-        results.push({ file: f.originalname, status: "inbox", inbox_id: inboxId, message: "No account exists yet — create one via Claude (upsert_account)." });
+        const msg = inboxOnly ? "Kein Konto gewählt — Claude ordnet es zu" : "Noch kein Konto vorhanden";
+        db.prepare("UPDATE inbox_files SET message = ? WHERE id = ?").run(msg, inboxId);
+        results.push({ file: f.originalname, status: "inbox", inbox_id: inboxId, message: msg });
         continue;
       }
       try {
@@ -104,6 +108,18 @@ export function uploadRouter(db: DB) {
       llm = "running in background";
     }
     res.json({ results, llm });
+  });
+
+  r.post("/api/accounts", express.json(), (req, res) => {
+    const { key, name, type, iban } = req.body ?? {};
+    const types = ["checking", "savings", "credit_card", "investment", "pillar3a", "mortgage", "cash", "other"];
+    if (!/^[a-z0-9-]+$/.test(key ?? "") || !name || !types.includes(type)) return res.status(400).json({ error: "key (a-z0-9-), name and valid type required" });
+    try {
+      db.prepare("INSERT INTO accounts (key, name, type, institution, iban) VALUES (?,?,?,'LUKB',?)").run(key, name, type, iban ? String(iban).replace(/\s/g, "") : null);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(400).json({ error: (e as Error).message });
+    }
   });
 
   r.post("/api/suggest", async (_req, res) => {
@@ -140,9 +156,14 @@ pre{background:var(--s);padding:10px;border-radius:8px;overflow:auto;font-size:1
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}
 </style></head><body>
 <h1>Finanzen · Kontoauszug hochladen</h1>
-<div class="row"><label>Konto <select id="account"></select></label><span id="stats" class="muted"></span></div>
-<div id="drop">CSV hierher ziehen oder klicken<br><span class="muted">LUKB-Kontoauszug wird direkt importiert · andere Dateien landen in der Inbox für Claude</span>
+<div class="row"><span id="stats" class="muted"></span></div>
+<div id="drop">CSV-Dateien hierher ziehen oder klicken (mehrere möglich)<br><span class="muted">Kontoauszüge und Positionen (Depot/3a) werden importiert · andere Dateien landen in der Inbox für Claude</span>
 <input id="file" type="file" multiple hidden></div>
+<div id="queue"></div>
+<details id="newacc"><summary>Neues Konto anlegen</summary>
+<div class="row"><input id="na-key" placeholder="key, z.B. sparen-lang" size="16"><input id="na-name" placeholder="Name" size="22">
+<select id="na-type"><option value="checking">Privat-/Zahlungskonto</option><option value="savings">Sparkonto</option><option value="investment">Depot / Fondssparplan</option><option value="pillar3a">Säule 3a</option><option value="credit_card">Kreditkarte</option><option value="mortgage">Hypothek</option><option value="other">Andere</option></select>
+<input id="na-iban" placeholder="IBAN (optional)" size="26"><button id="na-save">Anlegen</button></div></details>
 <div id="out"></div>
 <div class="row" id="llmrow" hidden>
   <button id="suggest">Lokales LLM: Vorschläge erzeugen</button>
@@ -153,32 +174,59 @@ pre{background:var(--s);padding:10px;border-radius:8px;overflow:auto;font-size:1
 <script>
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let ACCOUNTS=[]; let PENDING=[];
+const norm=t=>String(t||"").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/^[0-9a-f]{8}-/,"").replace(/\.(csv|txt|xml|pdf)$/,"").replace(/s_ule/g,"saule").replace(/[^a-z0-9]+/g," ").trim();
+function guess(fname){
+  const f=" "+norm(fname)+" "; let best="", score=0;
+  for(const a of ACCOUNTS){
+    const cands=[a.key, a.name, ...(String(a.notes||"").match(/alias:([^;]*)/i)?.[1].split(",")||[])].map(norm).filter(Boolean);
+    for(const c of cands){ const sc = f.includes(" "+c+" ") ? 100+c.length : c.split(" ").filter(w=>w.length>2 && f.includes(" "+w+" ")).length*10;
+      if(sc>score){score=sc;best=a.key;} }
+  }
+  return score>=10?best:"";
+}
 async function refresh(){
   const s=await (await fetch("api/status")).json();
-  const sel=$("#account"), cur=sel.value;
-  sel.innerHTML=s.accounts.map(a=>'<option value="'+esc(a.key)+'">'+esc(a.name)+' ('+esc(a.type)+')</option>').join("")||'<option value="">– kein Konto –</option>';
-  if(cur) sel.value=cur;
+  ACCOUNTS=s.accounts;
   $("#stats").textContent=(s.counts.uncategorized||0)+" unkategorisiert"+(s.counts.suggested?" · "+s.counts.suggested+" mit Vorschlag":"")+(s.counts.last_booking?" · letzte Buchung "+s.counts.last_booking:"");
   $("#llmrow").hidden=!s.llm;
   $("#imports").innerHTML="<tr><th>#</th><th>Konto</th><th>Datei</th><th>neu</th><th>dup</th><th>Saldo</th><th>Zeit</th></tr>"+s.recent.map(i=>"<tr><td>"+i.id+"</td><td>"+esc(i.account)+"</td><td>"+esc(i.filename)+"</td><td>"+i.rows_new+"</td><td>"+i.rows_dup+"</td><td>"+(i.balance_ok==null?"":i.balance_ok?'<span class=ok>✓</span>':'<span class=err>✗</span>')+"</td><td class=muted>"+esc(i.imported_at)+"</td></tr>").join("");
   $("#inbox").innerHTML="<tr><th>#</th><th>Datei</th><th>Status</th><th>Info</th></tr>"+s.inbox.map(i=>"<tr><td>"+i.id+"</td><td>"+esc(i.filename)+"</td><td>"+esc(i.status)+"</td><td class=muted>"+esc(i.message)+"</td></tr>").join("");
+  renderQueue();
 }
-async function send(files){
-  const fd=new FormData(); fd.append("account",$("#account").value);
-  for(const f of files) fd.append("files",f);
+function renderQueue(){
+  if(!PENDING.length){$("#queue").innerHTML="";return;}
+  const opts=a=>'<option value="">– Inbox (Claude) –</option>'+ACCOUNTS.map(x=>'<option value="'+esc(x.key)+'"'+(x.key===a?" selected":"")+'>'+esc(x.name)+' ('+esc(x.type)+')</option>').join("");
+  $("#queue").innerHTML='<table><tr><th>Datei</th><th>Konto</th></tr>'+PENDING.map((p,i)=>'<tr><td>'+esc(p.file.name)+'</td><td><select data-i="'+i+'">'+opts(p.account)+'</select></td></tr>').join("")+'</table><div class="row"><button class="primary" id="go">'+PENDING.length+' Datei(en) importieren</button><button id="clear">Leeren</button></div>';
+  document.querySelectorAll("#queue select").forEach(s=>s.onchange=e=>{PENDING[+e.target.dataset.i].account=e.target.value});
+  $("#go").onclick=sendAll; $("#clear").onclick=()=>{PENDING=[];renderQueue()};
+}
+function addFiles(files){ for(const f of files) PENDING.push({file:f, account:guess(f.name)}); renderQueue(); }
+async function sendAll(){
+  const items=PENDING; PENDING=[]; renderQueue(); const out=[];
   $("#out").innerHTML="<p class=muted>Lade hoch…</p>";
-  const r=await fetch("api/upload",{method:"POST",body:fd}); const j=await r.json();
-  $("#out").innerHTML=j.results.map(x=>x.status==="imported"
-    ?'<p class=ok>✓ '+esc(x.file)+': '+x.report.rowsNew+' neu, '+x.report.rowsDuplicate+' Duplikate, '+x.report.categorizedByRules+' per Regel kategorisiert, '+x.report.uncategorized+' offen'+(x.report.balanceCheck&&!x.report.balanceCheck.ok?' · <span class=err>Saldo-Prüfung fehlgeschlagen</span>':'')+'</p>'
-    :'<p class="'+(x.status==="error"?"err":"muted")+'">'+esc(x.file)+': '+esc(x.status)+' '+esc(x.message||"")+'</p>').join("")+(j.llm?'<p class=muted>Lokales LLM: '+esc(j.llm)+'</p>':'');
-  refresh();
+  for(const p of items){
+    const fd=new FormData(); fd.append("account",p.account); fd.append("inbox_only",p.account?"":"1"); fd.append("files",p.file);
+    const j=await (await fetch("api/upload",{method:"POST",body:fd})).json();
+    for(const x of j.results){
+      if(x.status==="imported"&&x.report.holdings) out.push('<p class=ok>✓ '+esc(x.file)+' → '+esc(x.report.account)+': '+x.report.holdings.positions+' Positionen, Marktwert CHF '+x.report.holdings.marketValue.toFixed(2)+'</p>');
+      else if(x.status==="imported") out.push('<p class=ok>✓ '+esc(x.file)+' → '+esc(x.report.account)+': '+x.report.rowsNew+' neu, '+x.report.rowsDuplicate+' Duplikate, '+x.report.categorizedByRules+' per Regel, '+x.report.uncategorized+' offen'+(x.report.balanceCheck&&!x.report.balanceCheck.ok?' · <span class=err>Saldo-Prüfung fehlgeschlagen</span>':'')+'</p>');
+      else out.push('<p class="'+(x.status==="error"?"err":"muted")+'">'+esc(x.file)+': '+esc(x.status)+' '+esc(x.message||"")+'</p>');
+    }
+    $("#out").innerHTML=out.join("")+'<p class=muted>…</p>';
+  }
+  $("#out").innerHTML=out.join(""); refresh();
 }
 const drop=$("#drop");
 drop.onclick=()=>$("#file").click();
-$("#file").onchange=e=>send(e.target.files);
+$("#file").onchange=e=>{addFiles(e.target.files); e.target.value="";};
 drop.ondragover=e=>{e.preventDefault();drop.classList.add("over")};
 drop.ondragleave=()=>drop.classList.remove("over");
-drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over");send(e.dataTransfer.files)};
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove("over");addFiles(e.dataTransfer.files)};
+$("#na-save").onclick=async()=>{const body={key:$("#na-key").value.trim(),name:$("#na-name").value.trim(),type:$("#na-type").value,iban:$("#na-iban").value.trim()};
+  const r=await fetch("api/accounts",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const j=await r.json();
+  $("#out").innerHTML=r.ok?"<p class=ok>Konto "+esc(body.key)+" angelegt</p>":"<p class=err>"+esc(j.error)+"</p>"; if(r.ok){$("#na-key").value=$("#na-name").value=$("#na-iban").value="";} await refresh();
+  PENDING.forEach(p=>{if(!p.account)p.account=guess(p.file.name)}); renderQueue();};
 $("#suggest").onclick=async()=>{$("#out").innerHTML="<p class=muted>LLM läuft…</p>";const j=await (await fetch("api/suggest",{method:"POST"})).json();$("#out").innerHTML="<pre>"+esc(JSON.stringify(j,null,1))+"</pre>";refresh()};
 $("#accept").onclick=async()=>{const j=await (await fetch("api/accept",{method:"POST",headers:{"content-type":"application/json"},body:'{"min_confidence":0.8}'})).json();$("#out").innerHTML="<p class=ok>"+j.accepted+" Vorschläge übernommen</p>";refresh()};
 refresh();

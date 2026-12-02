@@ -139,10 +139,16 @@ export function acceptSuggestions(db: DB, ids?: number[], minConfidence = 0) {
 // ---------------------------------------------------------------- summaries
 
 const KINDS_SPENDING = "('expense','mortgage_interest')";
+/**
+ * Accounts whose bookings are household cashflow. Investment / 3a / mortgage
+ * ledgers (fund purchases, drawdowns, fees inside the depot) are tracked via
+ * holdings and tranches instead and would otherwise distort spending.
+ */
+export const CASHFLOW_ACCOUNT_SQL = "(SELECT id FROM accounts WHERE type IN ('checking','savings','cash','credit_card'))";
 
 export function summary(db: DB, opts: { from: string; to: string; groupBy: "category" | "parent" | "month" | "payee" | "account" | "kind"; account?: string; includeTransfers?: boolean; top?: number }) {
   const p: unknown[] = [opts.from, opts.to];
-  let accountClause = "";
+  let accountClause = `AND t.account_id IN ${CASHFLOW_ACCOUNT_SQL}`;
   if (opts.account) {
     accountClause = "AND t.account_id = ?";
     p.push(resolveAccount(db, opts.account).id);
@@ -337,7 +343,8 @@ export function mortgageOverview(db: DB, accountKey?: string) {
 
   const paidStmt = db.prepare(
     `SELECT c.kind, -SUM(t.amount_cents) AS c FROM transactions t JOIN categories c ON c.id = t.category_id
-     WHERE c.kind IN ('mortgage_interest','mortgage_amortization') AND t.booking_date >= date('now','-1 year') GROUP BY c.kind`,
+     WHERE c.kind IN ('mortgage_interest','mortgage_amortization') AND t.booking_date >= date('now','-1 year')
+       AND t.account_id IN ${CASHFLOW_ACCOUNT_SQL} GROUP BY c.kind`,
   );
   const paid = Object.fromEntries((paidStmt.all() as Array<{ kind: string; c: number }>).map((r) => [r.kind, r.c / 100]));
 
@@ -371,4 +378,49 @@ export function mortgageOverview(db: DB, accountKey?: string) {
       };
     }),
   };
+}
+
+// ---------------------------------------------------------------- transfer matching
+
+/**
+ * Pair debits and credits of the same amount between two of the user's own
+ * accounts within `days` days and mark both as 'Umbuchung'. Only touches rows
+ * without a category, in the "unknown recipient" bucket, or already marked as
+ * transfer on the other side, so real spending is never reclassified.
+ */
+export function matchTransfers(db: DB, days = 3) {
+  const umb = db.prepare("SELECT id FROM categories WHERE name = 'Umbuchung'").get() as { id: number } | undefined;
+  if (!umb) return { matched: 0 };
+  const unknown = db.prepare("SELECT id FROM categories WHERE name = 'Unbekannt (Export ohne Empfänger)'").get() as { id: number } | undefined;
+  const open = `(t.category_id IS NULL OR t.category_id = ${unknown?.id ?? -1} OR t.category_id = ${umb.id})`;
+  const debits = db
+    .prepare(
+      `SELECT t.id, t.account_id, t.amount_cents, t.booking_date, t.category_id FROM transactions t
+       WHERE t.amount_cents < 0 AND ${open} AND (t.note IS NULL OR t.note NOT LIKE 'transfer:%')
+       ORDER BY t.booking_date`,
+    )
+    .all() as Array<{ id: number; account_id: number; amount_cents: number; booking_date: string; category_id: number | null }>;
+  const findCredit = db.prepare(
+    `SELECT t.id, t.category_id FROM transactions t
+     WHERE t.amount_cents = ? AND t.account_id <> ? AND ${open}
+       AND ABS(julianday(t.booking_date) - julianday(?)) <= ?
+       AND (t.note IS NULL OR t.note NOT LIKE 'transfer:%')
+     ORDER BY ABS(julianday(t.booking_date) - julianday(?)), t.id LIMIT 1`,
+  );
+  const mark = db.prepare(
+    "UPDATE transactions SET category_id = ?, category_source = 'transfer', note = COALESCE(note, 'transfer:' || ?) WHERE id = ? AND COALESCE(category_source,'') NOT IN ('claude','manual')",
+  );
+  let matched = 0;
+  db.transaction(() => {
+    for (const d of debits) {
+      // a debit already categorised as Umbuchung by a rule only needs pairing if the credit side is open
+      const c = findCredit.get(-d.amount_cents, d.account_id, d.booking_date, days, d.booking_date) as { id: number; category_id: number | null } | undefined;
+      if (!c) continue;
+      if (d.category_id === umb.id && c.category_id === umb.id) continue;
+      mark.run(umb.id, c.id, d.id);
+      mark.run(umb.id, d.id, c.id);
+      matched++;
+    }
+  })();
+  return { matched };
 }

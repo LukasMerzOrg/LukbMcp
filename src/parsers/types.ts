@@ -20,8 +20,24 @@ export interface ParsedTransaction {
   index: number;
 }
 
+export interface ParsedHolding {
+  name: string;
+  isin?: string;
+  symbol?: string;
+  assetClass: string;
+  quantity: number;
+  price?: number;
+  currency: string;
+  marketValueCents: number; // CHF
+  costBasisCents?: number; // CHF
+}
+
 export interface ParseResult {
   source: string;
+  /** Position statements (depot / 3a / fund savings plan) instead of bookings. */
+  holdings?: ParsedHolding[];
+  /** Snapshot date for holdings (statements without a date use the import day). */
+  asOf?: string;
   currency: string;
   transactions: ParsedTransaction[];
   /** Running-balance consistency check (only if the export carries balances). */

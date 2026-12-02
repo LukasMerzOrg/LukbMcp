@@ -182,6 +182,30 @@ const MIGRATIONS: string[] = [
     uploaded_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   `,
+  /* 2: categories & generic rules learned from real LUKB exports */ `
+  INSERT OR IGNORE INTO categories (name, kind) VALUES ('Bargeld', 'expense');
+  INSERT OR IGNORE INTO categories (name, kind, parent) VALUES ('Einnahmen/Zinsen', 'income', 'Einnahmen');
+  INSERT OR IGNORE INTO categories (name, kind) VALUES ('Unbekannt (Export ohne Empfänger)', 'expense');
+  INSERT OR IGNORE INTO categories (name, kind, parent) VALUES ('Hypothek/Darlehen (Kapital)', 'ignore', 'Hypothek');
+  INSERT OR IGNORE INTO categories (name, kind) VALUES ('Depot intern', 'ignore');
+  INSERT OR IGNORE INTO categories (name, kind, parent) VALUES ('Steuern & Gebühren/Bankspesen', 'expense', 'Steuern & Gebühren');
+  INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
+    SELECT 'raw_type','regex','^(Geldbezug|Bargeldbezug|Bancomat)','debit', id, 30, 'seed' FROM categories WHERE name = 'Bargeld';
+  INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
+    SELECT 'raw_type','regex','^Einzahlung Bancomat','credit', id, 30, 'seed' FROM categories WHERE name = 'Umbuchung';
+  INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
+    SELECT 'raw_type','regex','^Zinsen','credit', id, 30, 'seed' FROM categories WHERE name = 'Einnahmen/Zinsen';
+  INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
+    SELECT 'raw_type','regex','^(Zinsen|Spesen|Gebühr|Kontoführung)','debit', id, 30, 'seed' FROM categories WHERE name = 'Steuern & Gebühren/Bankspesen';
+  INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
+    SELECT 'description','regex','^Zinszahlung.*Hypothek','debit', id, 15, 'seed' FROM categories WHERE name = 'Hypothek/Zins';
+  INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
+    SELECT 'description','regex','Forwarddarlehen|Aufhebung Darlehen|Auszahlung Darlehen','any', id, 15, 'seed' FROM categories WHERE name = 'Hypothek/Darlehen (Kapital)';
+  INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
+    SELECT 'raw_type','regex','^(Kauf \\(Emission\\)|Verkauf \\(R.cknahme\\)|Wiederanlage|Bardividende|Fondssparplangeb|All-in Fee)','any', id, 15, 'seed' FROM categories WHERE name = 'Depot intern';
+  INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
+    SELECT 'payee','equals','','debit', id, 900, 'seed' FROM categories WHERE name = 'Unbekannt (Export ohne Empfänger)';
+  `,
 ];
 
 const SEED_CATEGORIES: Array<[string, string]> = [
