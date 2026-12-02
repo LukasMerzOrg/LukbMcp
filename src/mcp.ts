@@ -132,7 +132,13 @@ export function createMcpServer(db: DB, ro: DB): McpServer {
     async ({ content, account, filename, dry_run }) => {
       const a = resolveAccount(db, account);
       const report = importStatement(db, { accountId: a.id, text: content, filename, via: "mcp", dryRun: dry_run });
-      return ok(report as unknown as Json);
+      // return only the ids that still need attention (keeps the response small)
+      const ids = report.newTransactionIds;
+      const open = ids.length
+        ? (db.prepare(`SELECT id FROM transactions WHERE category_id IS NULL AND id IN (${ids.map(() => "?").join(",")})`).all(...ids) as Array<{ id: number }>).map((r) => r.id)
+        : [];
+      const { newTransactionIds: _all, ...rest } = report;
+      return ok({ ...rest, uncategorizedIds: open.slice(0, 100), uncategorizedIdsTruncated: open.length > 100 });
     },
   );
 
