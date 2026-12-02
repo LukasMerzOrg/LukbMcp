@@ -1,0 +1,13 @@
+Buchung;Valuta;Buchungstext;Detail;Belastung;Gutschrift;Saldo (CHF)
+11.10.26;11.10.26;"TWINT Belastung / 3000000012 KLEINER LADEN XY, MUSTERDORF 11.10.26 / 08:00:00";;12.50;;3583.95
+10.10.26;10.10.26;"TWINT Rückvergütung / 3000000011 ZALANDO, BERLIN 10.10.26 / 19:00:00";;;30.00;3596.45
+09.10.26;09.10.26;"Belastung LSV / 3000000010 LSV ABC01 Viseca Payment Services SA Hagenholzstrasse 56 Postfach 7007 8050 Zuerich Ref: 123";;800.00;;3566.45
+08.10.26;08.10.26;"Vergütung / 3000000009 Musterbank Hypotheken Seestrasse 1 6000 Luzern Info: Hypothekarzins Q4";;1250.00;;4366.45
+07.10.26;07.10.26;"Belastung Dauerauftrag / 3000000008 Geldübertrag CH00 0000 0000 0000 0000 0 Muster Hans";;500.00;;5616.45
+06.10.26;06.10.26;"TWINT Überweisung / 3000000007 Max Beispiel '+41790000000 06.10.26 / 12:00:00";;25.00;;6116.45
+05.10.26;05.10.26;"Vergütung / 3000000006 Krankenkasse Muster AG Hauptstrasse 5 6000 Luzern";;450.00;;6141.45
+04.10.26;02.10.26;"Warenbez./Dienstleist. Ausl. / 3000000005 Bezugsort: SOMECLOUD INC. Transaktionsdatum: 02.10.26 / 09:00:00 Karten-Nr.: 4000 XXXX XXXX 1111 Betrag: USD 20.00 Wechselkurs: 1 USD = 0.85 CHF Kursdatum: 02.10.2026";;17.00;;6591.45
+03.10.26;03.10.26;"TWINT Belastung / 3000000004 SBB MOBILE, BERN 03.10.26 / 07:12:00";;7.20;;6608.45
+03.10.26;01.10.26;"Warenbezug/Dienstleistung / 3000000003 Bezugsort: Migros M Musterdorf Transaktionsdatum: 01.10.26 / 10:15:00 Karten-Nr.: 4000 XXXX XXXX 1111 Betrag: CHF 84.35";;84.35;;6615.65
+02.10.26;02.10.26;"Belastung Dauerauftrag / 3000000002 Kita Sonnenschein GmbH    Musterdorf Info: Kind Dauerauftrag";;1800.00;;6700.00
+01.10.26;01.10.26;"Gutschrift / 3000000001 MUSTER TECH AG BAHNHOFSTRASSE 1 CH 8000 ZUERICH '- - Info - - Lohnzahlung Info: Lohnzahlung";;;7500.00;8500.00
