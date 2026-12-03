@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { DB } from "./db.js";
-import { detectParser } from "./parsers/index.js";
+import { detectParser, parsers } from "./parsers/index.js";
 import { normalisePayee } from "./parsers/lukb.js";
 import { applyRules } from "./rules.js";
 import { matchTransfers } from "./services.js";
@@ -47,7 +47,7 @@ export function importStatement(db: DB, opts: ImportOptions): ImportReport {
   if (!account) throw new Error(`Unknown account id ${opts.accountId}`);
 
   const parser = detectParser(opts.text, opts.parser);
-  if (!parser) throw new Error("Unrecognised file format. Supported: LUKB Kontoauszug CSV, LUKB Positionen CSV.");
+  if (!parser) throw new Error(`Unrecognised file format. Supported: ${parsers.map((p) => p.label).join(", ")}.`);
   const parsed = parser.parse(opts.text);
   if (parsed.holdings) return importHoldings(db, account, parser.id, parsed, opts);
   if (parsed.currency !== account.currency) {
@@ -91,7 +91,8 @@ export function importStatement(db: DB, opts: ImportOptions): ImportReport {
       .run(account.id, parser.id, opts.filename ?? null, sha, base.rowsTotal, base.rowsNew, base.rowsDuplicate, parsed.balanceCheck ? (parsed.balanceCheck.ok ? 1 : 0) : null, opts.via);
     base.importId = Number(imp.lastInsertRowid);
     // insert oldest first so ids follow chronology
-    for (const t of [...fresh].reverse()) {
+    const chronological = parsed.order === "oldest-first" ? fresh : [...fresh].reverse();
+    for (const t of chronological) {
       const r = ins.run(
         account.id, base.importId, dedupeKey(t), t.bookingDate, t.valueDate ?? null, t.txDate ?? null, t.txTime ?? null,
         t.amountCents, t.currency, t.origAmountCents ?? null, t.origCurrency ?? null, t.fxRate ?? null, t.balanceCents ?? null,
@@ -106,6 +107,12 @@ export function importStatement(db: DB, opts: ImportOptions): ImportReport {
       if (t.balanceCents == null || seen.has(t.bookingDate)) continue;
       seen.add(t.bookingDate);
       insSnap.run(account.id, t.bookingDate, t.balanceCents);
+    }
+    // statements without running balances (credit card bills): one snapshot at the statement date
+    if (!seen.size && parsed.closingBalance) {
+      db.prepare(
+        "INSERT INTO balance_snapshots (account_id, date, balance_cents, source) VALUES (?,?,?, 'statement') ON CONFLICT(account_id, date, source) DO UPDATE SET balance_cents = excluded.balance_cents",
+      ).run(account.id, parsed.closingBalance.date, parsed.closingBalance.cents);
     }
   })();
 

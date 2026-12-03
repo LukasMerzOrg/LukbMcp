@@ -2,7 +2,8 @@
 
 Self-hosted personal finance store, built to run headless on Unraid. **Claude is the frontend.**
 
-- **Import** LUKB e-banking exports (Kontoauszug CSV). You can drop them into a Claude chat or onto a small upload page. Duplicates are skipped and the running balance is verified on every import.
+- **Import** LUKB e-banking exports (Kontoauszug CSV, Positionen CSV) and Viseca credit card statements (PDF). You can drop them into a Claude chat or onto a small upload page. Duplicates are skipped, and every import is checked (running balance for LUKB, statement totals for Viseca).
+- **Credit cards**: import the Viseca PDFs into a `credit_card` account. The bill payment from the checking account (LSV) and the card-side payment are paired as *Umbuchung*, so the card bookings carry the real spending and nothing is counted twice.
 - **Categorise** with rules first. Claude handles the rest on your subscription, with no API costs, and turns decisions into rules. A local LLM (Qwen via any OpenAI-compatible endpoint) can pre-suggest categories for unattended uploads.
 - **Accounts:** checking, savings, credit card, **investment depots / 3a** (position snapshots, trades) and **mortgages** (tranches: fixed / SARON, rate, maturity, amortisation).
 - **MCP server** (Streamable HTTP, OAuth via Authelia) with 28 model-facing tools, plus **MCP Apps widgets** that render inside Claude: a dashboard and a categorisation review table.
@@ -139,4 +140,4 @@ Implement `StatementParser` in `src/parsers/` (with `detect` and `parse`) and ad
 
 ## Privacy
 
-Real exports never belong in this repo: `*.csv` is git-ignored except for the synthetic test fixture. The database stays on your server, and Claude only sees what tool calls return.
+Real exports never belong in this repo: `*.csv` and `*.pdf` are git-ignored except for the synthetic test fixtures. The database stays on your server, and Claude only sees what tool calls return.

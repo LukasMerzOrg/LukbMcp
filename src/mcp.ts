@@ -7,6 +7,8 @@ import { toCents } from "./db.js";
 import { importStatement } from "./importer.js";
 import { llmEnabled, suggestCategories } from "./llm.js";
 import { parsers } from "./parsers/index.js";
+import { decodeText } from "./parsers/csv.js";
+import { isPdf, pdfToLayoutText } from "./parsers/pdf.js";
 import { applyRules, compileRule, type RuleRow } from "./rules.js";
 import {
   acceptSuggestions,
@@ -125,15 +127,22 @@ export function createMcpServer(db: DB, ro: DB): McpServer {
       title: "Import bank statement",
       description: `Import a bank export. Pass the file's raw text unchanged. Supported formats: ${parsers.map((p) => p.label).join(", ")}. Duplicates are skipped (safe to re-import overlapping exports). Rules are applied automatically; returns counts and ids of uncategorised rows.`,
       inputSchema: {
-        content: z.string().describe("Raw file content"),
+        content: z.string().optional().describe("Raw file content (CSV/text). For PDF statements pass content_base64 instead, or the PDF's layout text"),
+        content_base64: z.string().optional().describe("Base64 of a binary file (PDF statement, e.g. Viseca credit card bill)"),
         account: accountRef.optional().describe("Target account (default: main checking account)"),
         filename: z.string().optional(),
         dry_run: z.boolean().optional().describe("Parse and report without writing"),
       },
     },
-    async ({ content, account, filename, dry_run }) => {
+    async ({ content, content_base64, account, filename, dry_run }) => {
       const a = resolveAccount(db, account);
-      const report = importStatement(db, { accountId: a.id, text: content, filename, via: "mcp", dryRun: dry_run });
+      let text = content ?? "";
+      if (!text && content_base64) {
+        const buf = Buffer.from(content_base64, "base64");
+        text = isPdf(buf) ? await pdfToLayoutText(buf) : decodeText(buf);
+      }
+      if (!text) throw new Error("content or content_base64 required");
+      const report = importStatement(db, { accountId: a.id, text, filename, via: "mcp", dryRun: dry_run });
       // return only the ids that still need attention (keeps the response small)
       const ids = report.newTransactionIds;
       const open = ids.length

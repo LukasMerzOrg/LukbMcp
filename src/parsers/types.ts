@@ -39,6 +39,8 @@ export interface ParseResult {
   /** Snapshot date for holdings (statements without a date use the import day). */
   asOf?: string;
   currency: string;
+  /** Row order in the file; default "newest-first" (LUKB e-banking). */
+  order?: "newest-first" | "oldest-first";
   transactions: ParsedTransaction[];
   /** Running-balance consistency check (only if the export carries balances). */
   balanceCheck?: { ok: boolean; mismatches: Array<{ index: number; expected: number; actual: number }> };

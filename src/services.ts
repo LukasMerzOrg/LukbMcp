@@ -390,24 +390,33 @@ export function mortgageOverview(db: DB, accountKey?: string) {
  * without a category, in the "unknown recipient" bucket, or already marked as
  * transfer on the other side, so real spending is never reclassified.
  */
-export function matchTransfers(db: DB, days = 3) {
+/**
+ * Pair debits and credits of equal amount between two own accounts and mark both as 'Umbuchung'.
+ * Window: ±`days` days, or ±`cardDays` when one side is a credit card account (the bank debits the bill
+ * a few days after the statement date, while the card statement books the payment on the statement date).
+ * Rows auto-categorised as 'Kreditkarte (Abrechnung)' count as open: once the card account itself is
+ * imported, the bill payment is a transfer and the card bookings carry the real spending.
+ */
+export function matchTransfers(db: DB, days = 3, cardDays = 10) {
   const umb = db.prepare("SELECT id FROM categories WHERE name = 'Umbuchung'").get() as { id: number } | undefined;
   if (!umb) return { matched: 0 };
-  const unknown = db.prepare("SELECT id FROM categories WHERE name = 'Unbekannt (Export ohne Empfänger)'").get() as { id: number } | undefined;
-  const open = `(t.category_id IS NULL OR t.category_id = ${unknown?.id ?? -1} OR t.category_id = ${umb.id})`;
+  const openIds = (
+    db.prepare("SELECT id FROM categories WHERE name IN ('Unbekannt (Export ohne Empfänger)', 'Kreditkarte (Abrechnung)')").all() as Array<{ id: number }>
+  ).map((r) => r.id);
+  const open = `(t.category_id IS NULL OR t.category_id IN (${[umb.id, ...openIds].join(",")}))`;
   const debits = db
     .prepare(
-      `SELECT t.id, t.account_id, t.amount_cents, t.booking_date, t.category_id FROM transactions t
+      `SELECT t.id, t.account_id, t.amount_cents, t.booking_date, t.category_id, a.type FROM transactions t JOIN accounts a ON a.id = t.account_id
        WHERE t.amount_cents < 0 AND ${open} AND (t.note IS NULL OR t.note NOT LIKE 'transfer:%')
        ORDER BY t.booking_date`,
     )
-    .all() as Array<{ id: number; account_id: number; amount_cents: number; booking_date: string; category_id: number | null }>;
+    .all() as Array<{ id: number; account_id: number; amount_cents: number; booking_date: string; category_id: number | null; type: string }>;
   const findCredit = db.prepare(
-    `SELECT t.id, t.category_id FROM transactions t
-     WHERE t.amount_cents = ? AND t.account_id <> ? AND ${open}
-       AND ABS(julianday(t.booking_date) - julianday(?)) <= ?
+    `SELECT t.id, t.category_id FROM transactions t JOIN accounts a ON a.id = t.account_id
+     WHERE t.amount_cents = @amount AND t.account_id <> @account AND ${open}
+       AND ABS(julianday(t.booking_date) - julianday(@date)) <= CASE WHEN a.type = 'credit_card' OR @type = 'credit_card' THEN @cardDays ELSE @days END
        AND (t.note IS NULL OR t.note NOT LIKE 'transfer:%')
-     ORDER BY ABS(julianday(t.booking_date) - julianday(?)), t.id LIMIT 1`,
+     ORDER BY ABS(julianday(t.booking_date) - julianday(@date)), t.id LIMIT 1`,
   );
   const mark = db.prepare(
     "UPDATE transactions SET category_id = ?, category_source = 'transfer', note = COALESCE(note, 'transfer:' || ?) WHERE id = ? AND COALESCE(category_source,'') NOT IN ('claude','manual')",
@@ -415,9 +424,11 @@ export function matchTransfers(db: DB, days = 3) {
   let matched = 0;
   db.transaction(() => {
     for (const d of debits) {
-      // a debit already categorised as Umbuchung by a rule only needs pairing if the credit side is open
-      const c = findCredit.get(-d.amount_cents, d.account_id, d.booking_date, days, d.booking_date) as { id: number; category_id: number | null } | undefined;
+      const c = findCredit.get({ amount: -d.amount_cents, account: d.account_id, date: d.booking_date, type: d.type, days, cardDays }) as
+        | { id: number; category_id: number | null }
+        | undefined;
       if (!c) continue;
+      // a debit already categorised as Umbuchung by a rule only needs pairing if the credit side is open
       if (d.category_id === umb.id && c.category_id === umb.id) continue;
       mark.run(umb.id, c.id, d.id);
       mark.run(umb.id, d.id, c.id);
@@ -449,6 +460,10 @@ export function deleteImport(db: DB, importId: number) {
     );
     for (const id of ids) unpair.run(id);
     db.prepare("UPDATE trades SET transaction_id = NULL WHERE transaction_id IN (SELECT id FROM transactions WHERE import_id = ?)").run(importId);
+    // statement snapshots (credit card bills) are keyed by the statement date carried in bank_ref "viseca:<acct>:<date>:<n>"
+    const refs = db.prepare("SELECT bank_ref FROM transactions WHERE import_id = ? AND bank_ref LIKE 'viseca:%'").all(importId) as Array<{ bank_ref: string }>;
+    const stmtDates = new Set(refs.map((r) => r.bank_ref.match(/:(\d{4}-\d{2}-\d{2}):\d+$/)?.[1]).filter(Boolean) as string[]);
+    for (const d of stmtDates) db.prepare("DELETE FROM balance_snapshots WHERE account_id = ? AND date = ? AND source = 'statement'").run(imp.account_id, d);
     tx = db.prepare("DELETE FROM transactions WHERE import_id = ?").run(importId).changes;
     if (imp.source === "lukb-positionen") {
       const day = db.prepare("SELECT substr(imported_at,1,10) d FROM imports WHERE id = ?").get(importId) as { d: string };

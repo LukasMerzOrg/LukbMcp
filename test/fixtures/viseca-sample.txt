@@ -1,0 +1,51 @@
+                                                                                        Herausgegeben von
+                                                                                        Viseca Card Services SA
+                                                                                        8050 Zürich
+
+Herr
+Hans Muster
+Musterweg 1
+6000 Luzern
+
+                                                                                        Abrechnung vom                          23.10.2026
+                                                                                        Globallimite                             CHF 4'000
+                                                                                        Kartenkontonummer              9999 0000 1111 2222
+                                                                                        Kontoinhaber                            Hans Muster
+
+Datum       Valuta   Details                                                                Währung                   Betrag   Betrag in CHF
+
+            08.10.26 Totalbetrag letzte Abrechnung                                                                                   800.00
+09.10.26 09.10.26 Ihre Zahlung - Danke                                                                                               800.00 -
+
+5500 18XX XXXX 1234 Mastercard Silber, Hans Muster
+Kartenlimite CHF 4'000
+12.10.26 13.10.26 BEISPIEL SHOP, MUSTERSTADT DE                                               EUR                     20.00           19.55
+                  Bekleidung
+                  Umrechnungskurs 0.96000000 vom 12.10.26                                     CHF                     19.20
+                  Bearbeitungsgebühr 1.75%                                                    CHF                      0.35
+14.10.26 15.10.26 PAYPAL *TESTSTREAM, 4029357733 SE                                           CHF                     10.00           10.20
+                  Digitalprodukte, Filme, Musik
+                  Bearbeitungsgebühr 1.75%                                                    CHF                      0.20
+                     Zwischensumme Karte                                                                                       -770.25
+
+                     Zwischensumme Total                                                                                       -770.25
+
+
+Seite 1/2                                                                               Einzug der Forderung durch
+                                                                                        Viseca Payment Services SA
+
+Datum       Valuta   Details                                                                Währung                   Betrag   Betrag in CHF
+                     Übertrag Total                                                                                            -770.25
+5500 18XX XXXX 1234 Mastercard Silber, Hans Muster
+Kartenlimite CHF 4'000
+                  Übertrag Karte                                                                                               -770.25
+15.10.26 16.10.26 Garage Muster, Musterdorf CH                                                                                       120.00
+                  Autogaragen
+18.10.26 19.10.26 BEISPIEL SHOP, MUSTERSTADT DE                                               CHF                     19.55           19.55 -
+                  Bekleidung
+23.10.26 23.10.26 Belastung Jahresgebühr                                                                                              50.00
+                     Total Karte Mastercard Silber 5500 18XX XXXX 1234                                                                180.20
+                     Total Rechnungsbetrag zu unseren Gunsten                                                                         180.20
+                     Der fällige Betrag wird Ihrem Konto CH00 0000 0000 0000 0000 0 belastet                                          180.20
+
+Seite 2/2                                                                               Einzug der Forderung durch

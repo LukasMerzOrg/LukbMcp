@@ -7,3 +7,4 @@ data/
 # never commit real bank exports
 *.csv
 !test/fixtures/*.csv
+*.pdf

@@ -8,6 +8,7 @@ import type { DB } from "./db.js";
 import { importStatement } from "./importer.js";
 import { llmEnabled, suggestCategories } from "./llm.js";
 import { decodeText } from "./parsers/csv.js";
+import { isPdf, pdfToLayoutText } from "./parsers/pdf.js";
 import { detectParser } from "./parsers/index.js";
 import { acceptSuggestions } from "./services.js";
 
@@ -82,7 +83,14 @@ export function uploadRouter(db: DB) {
       );
 
       const looksText = /text|csv|xml|json/.test(f.mimetype) || /\.(csv|txt|xml)$/i.test(f.originalname);
-      const text = looksText ? decodeText(f.buffer) : "";
+      let text = looksText ? decodeText(f.buffer) : "";
+      if (!text && isPdf(f.buffer)) {
+        try {
+          text = await pdfToLayoutText(f.buffer);
+        } catch (e) {
+          console.error("pdf text extraction failed:", (e as Error).message);
+        }
+      }
       if (!text || !detectParser(text)) {
         results.push({ file: f.originalname, status: "inbox", inbox_id: inboxId, message: "Unknown format — ask Claude to process it (list_inbox)." });
         continue;
