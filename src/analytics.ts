@@ -466,12 +466,15 @@ export function dataFreshness(db: DB, today: string) {
     const snap = (lastSnap.get(a.id) as { d: string | null }).d;
     const hold = (lastHold.get(a.id) as { d: string | null }).d;
     const imp = (lastImport.get(a.id) as { d: string | null }).d;
+    // an export is complete up to the day it was imported, even if the account had no bookings for months
+    const latest = (...ds: Array<string | null>) => ds.filter(Boolean).sort().pop() ?? null;
     let basis: string | null;
     let limit: number | null;
-    if (a.type === "investment" || a.type === "pillar3a") [basis, limit] = [hold ?? snap, 45];
-    else if (a.type === "credit_card") [basis, limit] = [snap ?? tx, 40];
+    if (a.type === "investment") [basis, limit] = [latest(hold, imp && hold ? null : imp), 45];
+    else if (a.type === "pillar3a") [basis, limit] = [latest(hold, snap, imp), 45];
+    else if (a.type === "credit_card") [basis, limit] = [latest(snap, tx), 40];
     else if (a.type === "mortgage" || a.type === "other") [basis, limit] = [snap, null];
-    else [basis, limit] = [tx ?? snap, 35];
+    else [basis, limit] = [latest(tx, snap, imp), 35];
     const age = days(basis);
     return {
       account: a.key,
