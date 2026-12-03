@@ -533,6 +533,8 @@ export function dashboard(db: DB, months: number, todayIso?: string) {
     fixed_costs: fixedCosts(db, y12From, lastEnd, 12),
     budgets: budgetStatus(db, today),
     net_worth_history: nwHistory.points.filter((p) => p.month >= chartFrom.slice(0, 7)),
+    net_worth_long: netWorthLongHistory(db, today),
+    forecast: forecastNetWorth(db, {}, today),
     net_worth: netWorth(db),
     mortgage: mortgageOverview(db),
     recurring: recurringPayments(db, today),
@@ -552,4 +554,152 @@ export function categoriesFor(db: DB, period: string, todayIso?: string) {
   const from = `${period}-01`;
   const to = monthEnd(from) > today ? today : monthEnd(from);
   return { month: period, label: period, groups: categoryBreakdown(db, { from, to }, ref), biggest: biggestBookings(db, from, to) };
+}
+
+// ---------------------------------------------------------------- long-term history & forecast
+
+/** Net worth at every month end since the first booking (sampled every `step` months for long ranges). */
+export function netWorthLongHistory(db: DB, todayIso?: string) {
+  const today = todayIso ?? new Date().toISOString().slice(0, 10);
+  const first = (db.prepare("SELECT MIN(booking_date) AS d FROM transactions").get() as { d: string | null }).d;
+  if (!first) return [];
+  return netWorthHistory(db, first, today).points;
+}
+
+export interface ForecastAssumptions {
+  years: number;
+  simulations: number;
+  /** Expected annual return of depot / 3a (nominal, %). */
+  invest_return_pct: number;
+  /** Annual volatility of depot / 3a (%). */
+  invest_volatility_pct: number;
+  /** Interest on cash (%). */
+  cash_return_pct: number;
+  /** Annual property value growth (%) and its volatility. */
+  property_growth_pct: number;
+  property_volatility_pct: number;
+  /** Monthly savings (income − all spending incl. one-offs). Default: mean of the last 24 complete months. */
+  savings_per_month?: number;
+  /** Standard deviation of monthly savings. Default: from the same history. */
+  savings_sd?: number;
+  /** Share of savings moved into depot / 3a. Default: historical invested / saved, 0…1. */
+  invest_share?: number;
+  /** Mortgage amortisation per year that reduces the debt directly (indirect amortisation via 3a: 0). */
+  amortisation_per_year: number;
+}
+
+export const DEFAULT_ASSUMPTIONS: ForecastAssumptions = {
+  years: 10,
+  simulations: 2000,
+  invest_return_pct: 5,
+  invest_volatility_pct: 12,
+  cash_return_pct: 0.5,
+  property_growth_pct: 1.5,
+  property_volatility_pct: 3,
+  amortisation_per_year: 0,
+};
+
+/** Small deterministic PRNG (mulberry32) + Box–Muller, so the forecast does not jump on every reload. */
+function rng(seed: number) {
+  let a = seed >>> 0;
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  let spare: number | null = null;
+  const normal = () => {
+    if (spare != null) {
+      const s = spare;
+      spare = null;
+      return s;
+    }
+    let u = 0, v = 0;
+    while (u === 0) u = next();
+    while (v === 0) v = next();
+    const r = Math.sqrt(-2 * Math.log(u));
+    spare = r * Math.sin(2 * Math.PI * v);
+    return r * Math.cos(2 * Math.PI * v);
+  };
+  return normal;
+}
+
+/**
+ * Monte Carlo projection of net worth. Each simulated month: savings ~ Normal(mean, sd) from history,
+ * a share of it goes into depot / 3a; depot returns are log-normal (annual mean / volatility), cash earns a
+ * fixed rate, the property value follows a log-normal path, the mortgage only shrinks by direct amortisation.
+ */
+export function forecastNetWorth(db: DB, overrides: Partial<ForecastAssumptions> = {}, todayIso?: string) {
+  const today = todayIso ?? new Date().toISOString().slice(0, 10);
+  const a: ForecastAssumptions = { ...DEFAULT_ASSUMPTIONS, ...overrides };
+  a.years = Math.min(Math.max(Math.round(a.years), 1), 40);
+  a.simulations = Math.min(Math.max(Math.round(a.simulations), 100), 10000);
+
+  // history: last 24 complete months
+  const first = (db.prepare(`SELECT MIN(booking_date) AS d FROM transactions WHERE account_id IN ${CASHFLOW_ACCOUNT_SQL}`).get() as { d: string | null }).d ?? today;
+  const histFrom = addMonths(today, -24) > first ? addMonths(today, -24) : addMonths(first, 1); // skip a partial first month
+  const hist = monthlySeries(db, histFrom, monthEnd(addMonths(today, -1)));
+  const saved = hist.map((r) => r.income + r.income_one_off - r.spending - r.one_off);
+  const mean = saved.reduce((s, v) => s + v, 0) / Math.max(saved.length, 1);
+  const sd = Math.sqrt(saved.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(saved.length - 1, 1));
+  const investedTotal = hist.reduce((s, r) => s + r.invested, 0);
+  const savedTotal = saved.reduce((s, v) => s + v, 0);
+  const savings = a.savings_per_month ?? Math.round(mean);
+  const savingsSd = a.savings_sd ?? Math.round(sd);
+  const investShare = a.invest_share ?? (savedTotal > 0 ? Math.min(1, Math.max(0, investedTotal / savedTotal)) : 0.5);
+
+  const nw = netWorthHistory(db, today, today).points[0];
+  const start = { liquid: nw.liquid, invested: nw.invested, property: nw.property, mortgage: nw.mortgage };
+
+  const months = a.years * 12;
+  const mu = a.invest_return_pct / 100, sig = a.invest_volatility_pct / 100;
+  const pmu = a.property_growth_pct / 100, psig = a.property_volatility_pct / 100;
+  // monthly log-normal parameters so that the expected annual return equals mu
+  const im = Math.log(1 + mu) / 12 - (sig * sig) / 24, is = sig / Math.sqrt(12);
+  const pm = Math.log(1 + pmu) / 12 - (psig * psig) / 24, ps = psig / Math.sqrt(12);
+  const cashM = Math.pow(1 + a.cash_return_pct / 100, 1 / 12) - 1;
+  const amortM = a.amortisation_per_year / 12;
+
+  const normal = rng(20261203);
+  const yearly: number[][] = Array.from({ length: a.years + 1 }, () => []);
+  const finals = { liquid: [] as number[], invested: [] as number[], property: [] as number[] };
+  let ruin = 0;
+  for (let s = 0; s < a.simulations; s++) {
+    let L = start.liquid, I = start.invested, P = start.property, M = start.mortgage;
+    yearly[0].push(L + I + P + M);
+    let dipped = false;
+    for (let m = 1; m <= months; m++) {
+      const sv = savings + savingsSd * normal();
+      const toInvest = sv > 0 ? sv * investShare : 0;
+      L = L * (1 + cashM) + sv - toInvest - amortM;
+      I = I * Math.exp(im + is * normal()) + toInvest;
+      P = P * Math.exp(pm + ps * normal());
+      M = Math.min(0, M + amortM);
+      if (L < 0) dipped = true;
+      if (m % 12 === 0) yearly[m / 12].push(L + I + P + M);
+    }
+    if (dipped) ruin++;
+    finals.liquid.push(L);
+    finals.invested.push(I);
+    finals.property.push(P);
+  }
+  const q = (xs: number[], p: number) => {
+    const s = [...xs].sort((x, y) => x - y);
+    const i = (s.length - 1) * p;
+    const lo = Math.floor(i), hi = Math.ceil(i);
+    return Math.round(s[lo] + (s[hi] - s[lo]) * (i - lo));
+  };
+  const startYear = Number(today.slice(0, 4));
+  return {
+    as_of: today,
+    assumptions: { ...a, savings_per_month: savings, savings_sd: savingsSd, invest_share: Math.round(investShare * 100) / 100 },
+    basis: { months_of_history: hist.length, mean_monthly_savings: Math.round(mean), sd_monthly_savings: Math.round(sd) },
+    start: { ...start, net_worth: Math.round(start.liquid + start.invested + start.property + start.mortgage) },
+    years: yearly.map((v, i) => ({ year: startYear + i, offset: i, p10: q(v, 0.1), p25: q(v, 0.25), p50: q(v, 0.5), p75: q(v, 0.75), p90: q(v, 0.9) })),
+    final_median: { liquid: q(finals.liquid, 0.5), invested: q(finals.invested, 0.5), property: q(finals.property, 0.5) },
+    probability_cash_below_zero: Math.round((ruin / a.simulations) * 1000) / 10,
+    note: "Nominal CHF, no inflation, no taxes. Savings and their spread come from the last 24 complete months incl. one-offs; returns are assumptions, not predictions.",
+  };
 }

@@ -25,7 +25,7 @@ import {
   setCategory,
   summary,
 } from "./services.js";
-import { categoriesFor, categoryDetail, dashboard, suggestBudgets } from "./analytics.js";
+import { categoriesFor, categoryDetail, dashboard, forecastNetWorth, suggestBudgets } from "./analytics.js";
 import { reviewData, widgetHtml } from "./widgets.js";
 
 const VERSION = "0.1.0";
@@ -383,6 +383,27 @@ export function createMcpServer(db: DB, ro: DB): McpServer {
       if (rename_to) db.prepare("UPDATE categories SET name = ?, parent = ? WHERE name = ?").run(rename_to, parent, name);
       return ok({ category: rename_to ?? name, kind });
     },
+  );
+
+  server.registerTool(
+    "forecast_net_worth",
+    {
+      title: "Net worth forecast (Monte Carlo)",
+      description:
+        "Monte Carlo projection of net worth: savings drawn from the last 24 months' distribution, log-normal returns on depot / 3a and on the property value. Returns yearly percentiles (p10…p90) and the assumptions used. Nominal CHF, no inflation or taxes.",
+      inputSchema: {
+        years: z.number().int().min(1).max(40).optional().describe("Horizon in years (default 10)"),
+        invest_return_pct: z.number().min(-10).max(20).optional().describe("Expected annual return of depot / 3a in % (default 5)"),
+        invest_volatility_pct: z.number().min(0).max(50).optional().describe("Annual volatility in % (default 12)"),
+        property_growth_pct: z.number().min(-10).max(10).optional().describe("Annual property value growth in % (default 1.5)"),
+        savings_per_month: z.number().optional().describe("Override monthly savings (default: mean of the last 24 months)"),
+        invest_share: z.number().min(0).max(1).optional().describe("Share of savings invested (default: historical)"),
+        amortisation_per_year: z.number().min(0).optional().describe("Direct mortgage amortisation per year (default 0)"),
+        simulations: z.number().int().min(100).max(10000).optional(),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => ok(forecastNetWorth(db, args)),
   );
 
   server.registerTool(
@@ -819,6 +840,27 @@ imports, inbox_files.`,
       annotations: { readOnlyHint: true },
     },
     async ({ group, from, to }) => ok(categoryDetail(db, group, from, to)),
+  );
+  registerAppTool(
+    server,
+    "ui_forecast",
+    {
+      title: "Forecast with custom assumptions",
+      description: "Widget helper",
+      inputSchema: {
+        years: z.number().int().min(1).max(40).optional().describe("Horizon in years (default 10)"),
+        invest_return_pct: z.number().min(-10).max(20).optional().describe("Expected annual return of depot / 3a in % (default 5)"),
+        invest_volatility_pct: z.number().min(0).max(50).optional().describe("Annual volatility in % (default 12)"),
+        property_growth_pct: z.number().min(-10).max(10).optional().describe("Annual property value growth in % (default 1.5)"),
+        savings_per_month: z.number().optional().describe("Override monthly savings (default: mean of the last 24 months)"),
+        invest_share: z.number().min(0).max(1).optional().describe("Share of savings invested (default: historical)"),
+        amortisation_per_year: z.number().min(0).optional().describe("Direct mortgage amortisation per year (default 0)"),
+        simulations: z.number().int().min(100).max(10000).optional(),
+      },
+      _meta: { ui: { resourceUri: DASHBOARD_URI, visibility: ["app"] } },
+      annotations: { readOnlyHint: true },
+    },
+    async (args) => ok(forecastNetWorth(db, args)),
   );
   registerAppTool(
     server,

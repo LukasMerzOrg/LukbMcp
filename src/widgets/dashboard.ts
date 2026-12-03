@@ -324,33 +324,75 @@ function budgetSection() {
   );
 }
 
+let fc: Data | null = null; // forecast with user-chosen assumptions
+const fcArgs = { years: 10, invest_return_pct: 5, property_growth_pct: 1.5 };
+
+async function updateForecast(patch: Partial<typeof fcArgs>) {
+  Object.assign(fcArgs, patch);
+  fc = await callTool(app, "ui_forecast", fcArgs);
+  render();
+}
+
 function netWorthSection() {
-  const pts: Data[] = data.net_worth_history;
+  const hist: Data[] = data.net_worth_long?.length ? data.net_worth_long : data.net_worth_history;
+  const f: Data = fc ?? data.forecast;
   const nw = data.net_worth;
-  const W = 660, H = 170, padL = 44, padB = 22, padT = 8;
-  const vals = pts.map((p) => p.net_worth);
+  const W = 660, H = 220, padL = 46, padB = 22, padT = 10, padR = 8;
+  const t = (iso: string) => Date.parse(iso.length === 7 ? iso + "-15" : iso);
+  const t0 = t(hist[0].date), tNow = t(data.today);
+  const years: Data[] = f?.years ?? [];
+  const tEnd = years.length ? t(`${years[years.length - 1].year}-${data.today.slice(5)}`) : tNow;
+  const vals = [...hist.map((p) => p.net_worth), ...years.flatMap((y) => [y.p10, y.p90])];
   const lo = Math.min(...vals), hi = Math.max(...vals);
-  const span = Math.max(hi - lo, Math.abs(hi) * 0.05, 1);
-  const min = lo - span * 0.15, max = hi + span * 0.15;
-  const x = (i: number) => padL + (i / Math.max(pts.length - 1, 1)) * (W - padL - 8);
+  const pad = (hi - lo) * 0.08 || 1;
+  const min = lo - pad, max = hi + pad;
+  const x = (ms: number) => padL + ((ms - t0) / Math.max(tEnd - t0, 1)) * (W - padL - padR);
   const y = (v: number) => H - padB - ((v - min) / (max - min)) * (H - padB - padT);
-  const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Nettovermögen über die Zeit" });
-  for (const t of [0, 0.5, 1]) {
-    const v = min + (max - min) * t;
-    g.append(svg("line", { x1: padL, x2: W - 4, y1: y(v), y2: y(v), class: "grid" }));
-    g.append(svg("text", { x: padL - 4, y: y(v) + 3, class: "axis", "text-anchor": "end" }, document.createTextNode(`${Math.round(v / 1000)}k`)));
+  const yearMs = (o: number) => t(`${Number(data.today.slice(0, 4)) + o}-${data.today.slice(5)}`);
+  const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "chart", role: "img", "aria-label": "Nettovermögen: Verlauf und Prognose" });
+  for (const k of [0, 0.25, 0.5, 0.75, 1]) {
+    const v = min + (max - min) * k;
+    g.append(svg("line", { x1: padL, x2: W - padR, y1: y(v), y2: y(v), class: "grid" }));
+    g.append(svg("text", { x: padL - 4, y: y(v) + 3, class: "axis", "text-anchor": "end" }, document.createTextNode(Math.abs(v) >= 1e6 ? `${(v / 1e6).toFixed(1)}M` : `${Math.round(v / 1000)}k`)));
   }
-  g.append(svg("polyline", { points: pts.map((p, i) => `${x(i)},${y(p.net_worth)}`).join(" "), class: "nw-line" }));
-  pts.forEach((p, i) => {
-    g.append(svg("circle", { cx: x(i), cy: y(p.net_worth), r: 3, class: p.estimated ? "nw-dot est" : "nw-dot" }, title(`${monthName(p.month)}: ${chf(p.net_worth, 0)}${p.estimated ? " (teilweise geschätzt)" : ""}\nLiquidität ${chf(p.liquid, 0)} · Anlagen ${chf(p.invested, 0)} · Immobilie ${chf(p.property, 0)} · Hypothek ${chf(p.mortgage, 0)}`)));
-    if (i % Math.ceil(pts.length / 6) === 0 || i === pts.length - 1) g.append(svg("text", { x: x(i), y: H - 6, class: "axis", "text-anchor": "middle" }, document.createTextNode(`${monthShort(p.month)} ${p.month.slice(2, 4)}`)));
-  });
-  const anyEst = pts.some((p) => p.estimated);
+  const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(tEnd).getUTCFullYear();
+  const stepY = Math.max(1, Math.ceil((y1 - y0) / 8));
+  for (let yr = y0 + 1; yr <= y1; yr += stepY) {
+    const ms = Date.UTC(yr, 0, 1);
+    g.append(svg("line", { x1: x(ms), x2: x(ms), y1: padT, y2: H - padB, class: "grid faint" }));
+    g.append(svg("text", { x: x(ms), y: H - 6, class: "axis", "text-anchor": "middle" }, document.createTextNode(String(yr))));
+  }
+  if (years.length) {
+    const band = (a: string, b: string, cls: string) =>
+      svg("polygon", { class: cls, points: [...years.map((p) => `${x(yearMs(p.offset))},${y(p[a])}`), ...[...years].reverse().map((p) => `${x(yearMs(p.offset))},${y(p[b])}`)].join(" ") });
+    g.append(band("p10", "p90", "fan-outer"), band("p25", "p75", "fan-inner"));
+    g.append(svg("polyline", { class: "fan-median", points: years.map((p) => `${x(yearMs(p.offset))},${y(p.p50)}`).join(" ") }));
+    for (const p of years) if (p.offset > 0) g.append(svg("circle", { cx: x(yearMs(p.offset)), cy: y(p.p50), r: 6, class: "hit-dot" }, title(`${p.year}: Median ${chf(p.p50, 0)}\n50%: ${chf(p.p25, 0)} – ${chf(p.p75, 0)}\n80%: ${chf(p.p10, 0)} – ${chf(p.p90, 0)}`)));
+    g.append(svg("line", { x1: x(tNow), x2: x(tNow), y1: padT, y2: H - padB, class: "now-line" }));
+  }
+  g.append(svg("polyline", { class: "nw-line", points: hist.map((p) => `${x(t(p.date))},${y(p.net_worth)}`).join(" ") }));
+  hist.forEach((p) => g.append(svg("circle", { cx: x(t(p.date)), cy: y(p.net_worth), r: 4, class: "hit-dot" }, title(`${monthName(p.month)}: ${chf(p.net_worth, 0)}${p.estimated ? " (teilweise geschätzt)" : ""}\nLiquidität ${chf(p.liquid, 0)} · Anlagen ${chf(p.invested, 0)} · Immobilie ${chf(p.property, 0)} · Hypothek ${chf(p.mortgage, 0)}`))));
+
+  const sel = (label: string, key: keyof typeof fcArgs, options: number[], fmt: (n: number) => string) =>
+    h("label", { class: "ctl" }, label, h("select", { onchange: (e: Event) => updateForecast({ [key]: Number((e.target as HTMLSelectElement).value) }) }, ...options.map((o) => h("option", { value: o, selected: fcArgs[key] === o }, fmt(o)))));
+  const last = years[years.length - 1];
+  const a = f?.assumptions;
   return h(
     "section",
     {},
-    h("h3", {}, `Nettovermögen · ${chf(nw.net_worth, 0)}`),
+    h("h3", {}, `Nettovermögen · ${chf(nw.net_worth, 0)}${data.kpis.net_worth.change_12m != null ? ` · 12M ${signed(data.kpis.net_worth.change_12m)}` : ""}`),
     g,
+    h("div", { class: "legend" }, h("span", { class: "sw inv" }), "Verlauf", h("span", { class: "sw fan" }), "Prognose 50% / 80%", h("span", { class: "muted" }, " · Punkte anfahren für Werte")),
+    h("div", { class: "controls" }, sel("Horizont", "years", [5, 10, 20, 30], (n) => `${n} J.`), sel("Rendite Anlagen", "invest_return_pct", [2, 3, 4, 5, 6, 7], (n) => `${n}%`), sel("Immobilie", "property_growth_pct", [0, 1, 1.5, 2, 3], (n) => `${n}%`)),
+    last
+      ? h(
+          "div",
+          { class: "strip" },
+          h("strong", {}, `${last.year}: Median ${chf(last.p50, 0)}`),
+          ` · 80%-Bereich ${chf(last.p10, 0)} – ${chf(last.p90, 0)}`,
+          h("div", { class: "muted small" }, `Annahmen: Sparen ${chf(a.savings_per_month, 0)}/Mt (± ${chf(a.savings_sd, 0)}, aus ${f.basis.months_of_history} Monaten), davon ${Math.round(a.invest_share * 100)}% angelegt · Rendite ${a.invest_return_pct}% ± ${a.invest_volatility_pct}% · Immobilie ${a.property_growth_pct}%/J. · Hypothek konstant · nominal, ohne Steuern/Inflation · ${a.simulations} Simulationen${f.probability_cash_below_zero > 0 ? ` · Liquidität < 0 in ${f.probability_cash_below_zero}% der Pfade` : ""}`),
+        )
+      : null,
     h(
       "div",
       { class: "nw-split" },
@@ -361,7 +403,7 @@ function netWorthSection() {
         ["Hypothek", nw.mortgages],
       ].map(([l, v]) => h("div", {}, h("div", { class: "kpi-label" }, l as string), h("div", { class: "num strong" }, chf(v as number, 0)))),
     ),
-    anyEst ? h("div", { class: "muted small" }, "Hohle Punkte: Depot-/Immobilienwerte vor dem ersten erfassten Stand fortgeschrieben.") : null,
+    hist.some((p) => p.estimated) ? h("div", { class: "muted small" }, "Depot- und Immobilienwerte sind vor ihrem ersten erfassten Stand fortgeschrieben (geschätzt).") : null,
   );
 }
 

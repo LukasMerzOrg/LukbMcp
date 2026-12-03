@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoriesFor, categoryDetail, dashboard, dataFreshness, investedRows, monthlySeries, recurringPayments, suggestBudgets } from "../src/analytics.js";
+import { categoriesFor, categoryDetail, dashboard, dataFreshness, forecastNetWorth, investedRows, monthlySeries, recurringPayments, suggestBudgets } from "../src/analytics.js";
 import { syntheticDb } from "./helpers/synthetic.js";
 
 const today = "2026-12-03";
@@ -61,5 +61,21 @@ describe("dashboard analytics", () => {
     expect(f.find((x) => x.account === "3a")?.status).toBe("missing");
     expect(f.find((x) => x.account === "privat")?.status).toBe("ok");
     expect(f.find((x) => x.account === "haus")?.status).toBe("manual");
+  });
+});
+
+describe("net worth forecast", () => {
+  const db = syntheticDb(today);
+  it("is deterministic, ordered by percentile and grows with positive savings", () => {
+    const a = forecastNetWorth(db, { years: 5, simulations: 500 }, today);
+    const b = forecastNetWorth(db, { years: 5, simulations: 500 }, today);
+    expect(a.years).toEqual(b.years);
+    expect(a.years).toHaveLength(6);
+    expect(a.basis.months_of_history).toBe(12); // only months with data, first partial month skipped
+    for (const y of a.years) expect(y.p10 <= y.p25 && y.p25 <= y.p50 && y.p50 <= y.p75 && y.p75 <= y.p90).toBe(true);
+    expect(a.years[5].p50).toBeGreaterThan(a.start.net_worth);
+    const pessimistic = forecastNetWorth(db, { years: 5, simulations: 500, savings_per_month: -2000 }, today);
+    expect(pessimistic.years[5].p50).toBeLessThan(a.years[5].p50);
+    expect(pessimistic.probability_cash_below_zero).toBeGreaterThan(0);
   });
 });
