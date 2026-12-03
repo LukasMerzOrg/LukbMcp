@@ -652,7 +652,9 @@ export function forecastNetWorth(db: DB, overrides: Partial<ForecastAssumptions>
   const savedTotal = saved.reduce((s, v) => s + v, 0);
   const savings = a.savings_per_month ?? Math.round(mean);
   const savingsSd = a.savings_sd ?? Math.round(sd);
-  const investShare = a.invest_share ?? (savedTotal > 0 ? Math.min(1, Math.max(0, investedTotal / savedTotal)) : 0.5);
+  const positiveSaved = saved.reduce((s, v) => s + Math.max(v, 0), 0);
+  const investShare = a.invest_share ?? (positiveSaved > 0 ? Math.min(1, Math.max(0, investedTotal / positiveSaved)) : 0);
+  void savedTotal;
 
   const nw = netWorthHistory(db, today, today).points[0];
   const start = { liquid: nw.liquid, invested: nw.invested, property: nw.property, mortgage: nw.mortgage };
@@ -681,7 +683,13 @@ export function forecastNetWorth(db: DB, overrides: Partial<ForecastAssumptions>
       I = I * Math.exp(im + is * normal()) + toInvest;
       P = P * Math.exp(pm + ps * normal());
       M = Math.min(0, M + amortM);
-      if (L < 0) dipped = true;
+      if (L < 0) {
+        // cash cannot stay negative: sell investments to cover the gap
+        dipped = true;
+        const sell = Math.min(-L, Math.max(I, 0));
+        I -= sell;
+        L += sell;
+      }
       if (m % 12 === 0) yearly[m / 12].push(L + I + P + M);
     }
     if (dipped) ruin++;
@@ -703,6 +711,7 @@ export function forecastNetWorth(db: DB, overrides: Partial<ForecastAssumptions>
     start: { ...start, net_worth: Math.round(start.liquid + start.invested + start.property + start.mortgage) },
     years: yearly.map((v, i) => ({ year: startYear + i, offset: i, p10: q(v, 0.1), p25: q(v, 0.25), p50: q(v, 0.5), p75: q(v, 0.75), p90: q(v, 0.9) })),
     final_median: { liquid: q(finals.liquid, 0.5), invested: q(finals.invested, 0.5), property: q(finals.property, 0.5) },
+    /** share of paths in which cash ran out and investments had to be sold */
     probability_cash_below_zero: Math.round((ruin / a.simulations) * 1000) / 10,
     note: "Nominal CHF, no inflation, no taxes. Savings and their spread come from the last 24 complete months (regular income minus all spending incl. one-offs; one-off income such as gifts left out); returns are assumptions, not predictions.",
   };

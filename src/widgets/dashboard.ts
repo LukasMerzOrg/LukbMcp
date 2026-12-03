@@ -390,7 +390,7 @@ function netWorthSection() {
           { class: "strip" },
           h("strong", {}, `${last.year}: Median ${chf(last.p50, 0)}`),
           ` · 80%-Bereich ${chf(last.p10, 0)} – ${chf(last.p90, 0)}`,
-          h("div", { class: "muted small" }, `Annahmen: Sparen ${chf(a.savings_per_month, 0)}/Mt (± ${chf(a.savings_sd, 0)}, Ø ${f.basis.months_of_history} Monate, ohne Schenkungen), davon ${Math.round(a.invest_share * 100)}% angelegt · Rendite ${a.invest_return_pct}% ± ${a.invest_volatility_pct}% · Immobilie ${a.property_growth_pct}%/J. · Hypothek konstant · nominal, ohne Steuern/Inflation · ${a.simulations} Simulationen${f.probability_cash_below_zero > 0 ? ` · Liquidität < 0 in ${f.probability_cash_below_zero}% der Pfade` : ""}`),
+          h("div", { class: "muted small" }, `Annahmen: Sparen ${chf(a.savings_per_month, 0)}/Mt (± ${chf(a.savings_sd, 0)}, Ø ${f.basis.months_of_history} Monate, ohne Schenkungen), davon ${Math.round(a.invest_share * 100)}% angelegt · Rendite ${a.invest_return_pct}% ± ${a.invest_volatility_pct}% · Immobilie ${a.property_growth_pct}%/J. · Hypothek konstant · nominal, ohne Steuern/Inflation · ${a.simulations} Simulationen${f.probability_cash_below_zero > 0 ? ` · in ${f.probability_cash_below_zero}% der Pfade reicht das Bargeld nicht und Anlagen werden verkauft` : ""}`),
         )
       : null,
     h(
