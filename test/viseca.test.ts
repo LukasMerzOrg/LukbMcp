@@ -33,6 +33,10 @@ describe("Viseca statement parser", () => {
     const db = openDb(":memory:");
     db.prepare("INSERT INTO accounts (key,name,type) VALUES ('privat','Privat','checking'), ('karte','Mastercard','credit_card')").run();
     importStatement(db, { accountId: 1, text: lukb, via: "mcp" });
+    // an unrelated reimbursement with the same amount as a card purchase
+    db.prepare(
+      "INSERT INTO transactions (account_id, dedupe_key, booking_date, amount_cents, currency, tx_type, raw_type, description) VALUES (1, 'x', '2026-10-16', 12000, 'CHF', 'credit', 'Gutschrift', 'Rückzahlung Garage')",
+    ).run();
     const rep = importStatement(db, { accountId: 2, text: bill, via: "mcp" });
     expect(rep.rowsNew).toBe(6);
     expect(rep.transfersMatched).toBeGreaterThanOrEqual(1);
@@ -40,6 +44,9 @@ describe("Viseca statement parser", () => {
     expect(card?.balance).toBe(-180.2);
     const lsv = db.prepare("SELECT c.name FROM transactions t JOIN categories c ON c.id = t.category_id WHERE t.account_id = 1 AND t.amount_cents = -80000").get() as { name: string };
     expect(lsv.name).toBe("Umbuchung");
+    // card purchases never pair with unrelated credits of the same amount (e.g. a reimbursement)
+    const garage = db.prepare("SELECT category_source FROM transactions WHERE account_id = 2 AND amount_cents = -12000").get() as { category_source: string | null };
+    expect(garage.category_source).not.toBe("transfer");
     // ids follow chronology, re-import is a no-op
     const ids = db.prepare("SELECT booking_date FROM transactions WHERE account_id = 2 ORDER BY id").all() as Array<{ booking_date: string }>;
     expect(ids.map((r) => r.booking_date)).toEqual([...ids.map((r) => r.booking_date)].sort());

@@ -404,16 +404,18 @@ export function matchTransfers(db: DB, days = 3, cardDays = 10) {
     db.prepare("SELECT id FROM categories WHERE name IN ('Unbekannt (Export ohne Empfänger)', 'Kreditkarte (Abrechnung)')").all() as Array<{ id: number }>
   ).map((r) => r.id);
   const open = `(t.category_id IS NULL OR t.category_id IN (${[umb.id, ...openIds].join(",")}))`;
+  // on card accounts only the bill payment is a transfer; purchases that happen to match a credit elsewhere are not
+  const cardOnlyPayments = "(a.type <> 'credit_card' OR t.tx_type = 'transfer')";
   const debits = db
     .prepare(
       `SELECT t.id, t.account_id, t.amount_cents, t.booking_date, t.category_id, a.type FROM transactions t JOIN accounts a ON a.id = t.account_id
-       WHERE t.amount_cents < 0 AND ${open} AND (t.note IS NULL OR t.note NOT LIKE 'transfer:%')
+       WHERE t.amount_cents < 0 AND ${open} AND ${cardOnlyPayments} AND (t.note IS NULL OR t.note NOT LIKE 'transfer:%')
        ORDER BY t.booking_date`,
     )
     .all() as Array<{ id: number; account_id: number; amount_cents: number; booking_date: string; category_id: number | null; type: string }>;
   const findCredit = db.prepare(
     `SELECT t.id, t.category_id FROM transactions t JOIN accounts a ON a.id = t.account_id
-     WHERE t.amount_cents = @amount AND t.account_id <> @account AND ${open}
+     WHERE t.amount_cents = @amount AND t.account_id <> @account AND ${open} AND ${cardOnlyPayments}
        AND ABS(julianday(t.booking_date) - julianday(@date)) <= CASE WHEN a.type = 'credit_card' OR @type = 'credit_card' THEN @cardDays ELSE @days END
        AND (t.note IS NULL OR t.note NOT LIKE 'transfer:%')
      ORDER BY ABS(julianday(t.booking_date) - julianday(@date)), t.id LIMIT 1`,
