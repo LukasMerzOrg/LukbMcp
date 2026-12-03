@@ -581,7 +581,7 @@ export interface ForecastAssumptions {
   /** Annual property value growth (%) and its volatility. */
   property_growth_pct: number;
   property_volatility_pct: number;
-  /** Monthly savings (income − all spending incl. one-offs). Default: mean of the last 24 complete months. */
+  /** Monthly savings (regular income − all spending incl. one-offs). Default: mean of the last 24 complete months. */
   savings_per_month?: number;
   /** Standard deviation of monthly savings. Default: from the same history. */
   savings_sd?: number;
@@ -644,7 +644,8 @@ export function forecastNetWorth(db: DB, overrides: Partial<ForecastAssumptions>
   const first = (db.prepare(`SELECT MIN(booking_date) AS d FROM transactions WHERE account_id IN ${CASHFLOW_ACCOUNT_SQL}`).get() as { d: string | null }).d ?? today;
   const histFrom = addMonths(today, -24) > first ? addMonths(today, -24) : addMonths(first, 1); // skip a partial first month
   const hist = monthlySeries(db, histFrom, monthEnd(addMonths(today, -1)));
-  const saved = hist.map((r) => r.income + r.income_one_off - r.spending - r.one_off);
+  // one-off income (gifts, inheritances) does not repeat; one-off spending does, in some form, so it stays in
+  const saved = hist.map((r) => r.income - r.spending - r.one_off);
   const mean = saved.reduce((s, v) => s + v, 0) / Math.max(saved.length, 1);
   const sd = Math.sqrt(saved.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(saved.length - 1, 1));
   const investedTotal = hist.reduce((s, r) => s + r.invested, 0);
@@ -703,6 +704,6 @@ export function forecastNetWorth(db: DB, overrides: Partial<ForecastAssumptions>
     years: yearly.map((v, i) => ({ year: startYear + i, offset: i, p10: q(v, 0.1), p25: q(v, 0.25), p50: q(v, 0.5), p75: q(v, 0.75), p90: q(v, 0.9) })),
     final_median: { liquid: q(finals.liquid, 0.5), invested: q(finals.invested, 0.5), property: q(finals.property, 0.5) },
     probability_cash_below_zero: Math.round((ruin / a.simulations) * 1000) / 10,
-    note: "Nominal CHF, no inflation, no taxes. Savings and their spread come from the last 24 complete months incl. one-offs; returns are assumptions, not predictions.",
+    note: "Nominal CHF, no inflation, no taxes. Savings and their spread come from the last 24 complete months (regular income minus all spending incl. one-offs; one-off income such as gifts left out); returns are assumptions, not predictions.",
   };
 }
