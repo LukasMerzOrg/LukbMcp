@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { categoriesFor, categoryDetail, dashboard, dataFreshness, investedRows, monthlySeries, recurringPayments, suggestBudgets } from "../src/analytics.js";
+import { syntheticDb } from "./helpers/synthetic.js";
+
+const today = "2026-12-03";
+
+describe("dashboard analytics", () => {
+  const db = syntheticDb(today);
+
+  it("splits months into regular income, fixed/variable spending and one-offs", () => {
+    const jun = monthlySeries(db, "2026-06-01", "2026-06-30")[0];
+    expect(jun.income).toBe(7500);
+    expect(jun.income_one_off).toBe(20000); // gift category is one-off by default
+    expect(jun.fixed).toBeCloseTo(1500 + 450 + 12.95, 2);
+    const jul = monthlySeries(db, "2026-07-01", "2026-07-31")[0];
+    expect(jul.one_off).toBe(2400); // per-booking override on the trip
+    expect(jul.variable).toBeLessThan(600); // the trip is not part of regular spending
+    expect(jul.savings_rate).toBeGreaterThan(50);
+  });
+
+  it("counts transfers into a 3a account as invested via the IBAN in the booking text", () => {
+    const rows = investedRows(db, "2026-01-01", "2026-12-31");
+    expect(rows.length).toBe(11);
+    expect(rows.every((r) => r.to === "3a" && r.cents === 50000)).toBe(true);
+  });
+
+  it("builds KPIs on the last complete month and the rolling 12 months", () => {
+    const d = dashboard(db, 12, today);
+    expect(d.kpis.last_month.month).toBe("2026-11");
+    expect(d.kpis.current_month.salary_pending).toBe(true);
+    expect(d.kpis.rolling_12m.months).toBe(12);
+    expect(d.kpis.rolling_12m.avg.invested).toBe(500);
+    expect(d.kpis.rolling_12m.savings_rate).toBeGreaterThan(60);
+    expect(d.monthly).toHaveLength(12);
+    expect(d.net_worth_history.at(-1)!.property).toBe(800000);
+    expect(d.net_worth_history[0].estimated).toBe(true); // property value carried backwards
+  });
+
+  it("drills down into a category group", () => {
+    const v = categoriesFor(db, "2026-11", today);
+    const food = v.groups.find((g) => g.group === "Lebensmittel")!;
+    expect(food.spent).toBeCloseTo(95.4 + 313, 2);
+    const det = categoryDetail(db, "Lebensmittel", "2026-01-01", "2026-11-30");
+    expect(det.monthly).toHaveLength(11);
+    expect(det.payees.map((p) => p.payee)).toEqual(["Migros", "Coop"]);
+    expect(det.transactions[0].date).toBe("2026-11-15");
+  });
+
+  it("detects monthly and yearly recurring payments despite changing reference numbers", () => {
+    const r = recurringPayments(db, today);
+    const spotify = r.items.find((i) => i.payee.includes("SPOTIFY"))!;
+    expect(spotify).toMatchObject({ interval: "monatlich", amount: 12.95, active: true });
+    expect(r.items.find((i) => i.payee === "Jahresabo Zeitung")?.interval).toBe("jährlich");
+    expect(r.items.find((i) => i.payee === "Restaurant Linde")).toBeUndefined(); // amount varies too much
+  });
+
+  it("suggests budgets from the median and flags stale accounts", () => {
+    const b = suggestBudgets(db, today);
+    expect(b.find((x) => x.category === "Lebensmittel")?.suggested).toBe(430);
+    const f = dataFreshness(db, today);
+    expect(f.find((x) => x.account === "3a")?.status).toBe("missing");
+    expect(f.find((x) => x.account === "privat")?.status).toBe("ok");
+    expect(f.find((x) => x.account === "haus")?.status).toBe("manual");
+  });
+});

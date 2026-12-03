@@ -3,6 +3,7 @@
 Self-hosted personal finance store, built to run headless on Unraid. **Claude is the frontend.**
 
 - **Import** LUKB e-banking exports (Kontoauszug CSV, Positionen CSV) and Viseca credit card statements (PDF). You can drop them into a Claude chat or onto a small upload page. Duplicates are skipped, and every import is checked (running balance for LUKB, statement totals for Viseca).
+- **Dashboard** (MCP App): KPIs for the last complete month and the rolling 12 months, savings rate incl. money moved into depot / 3a / mortgage, fixed vs. variable vs. one-off spending, drill-down into every category down to single bookings (mark them one-off right there), budgets with pace, net worth over time, detected subscriptions and recurring payments, and a data-freshness check per account.
 - **Credit cards**: import the Viseca PDFs into a `credit_card` account. The bill payment from the checking account (LSV) and the card-side payment are paired as *Umbuchung*, so the card bookings carry the real spending and nothing is counted twice.
 - **Categorise** with rules first. Claude handles the rest on your subscription, with no API costs, and turns decisions into rules. A local LLM (Qwen via any OpenAI-compatible endpoint) can pre-suggest categories for unattended uploads.
 - **Accounts:** checking, savings, credit card, **investment depots / 3a** (position snapshots, trades) and **mortgages** (tranches: fixed / SARON, rate, maturity, amortisation).

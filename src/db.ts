@@ -211,6 +211,15 @@ const MIGRATIONS: string[] = [
   ALTER TABLE transactions ADD COLUMN payee_raw TEXT;
   UPDATE transactions SET payee_raw = payee;
   `,
+  /* 4: dashboard analytics — fixed vs variable costs, one-off items (category default + per-booking override) */ `
+  ALTER TABLE categories ADD COLUMN cost_type TEXT NOT NULL DEFAULT 'variable' CHECK (cost_type IN ('fixed','variable'));
+  ALTER TABLE categories ADD COLUMN one_off INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE transactions ADD COLUMN one_off INTEGER;
+  UPDATE categories SET cost_type = 'fixed' WHERE name IN (
+    'Hypothek/Zins', 'Wohnen/Nebenkosten & STWEG', 'Versicherungen', 'Gesundheit/Krankenkasse', 'Kinder/Kita',
+    'Telekom & Internet', 'Abos & Software', 'Taschengeld', 'Ferienwohnung', 'Mobilität/ÖV', 'Steuern & Gebühren/Bankspesen');
+  UPDATE categories SET one_off = 1 WHERE name IN ('Einnahmen/Schenkungen', 'Wohnen/Ausbau Liegenschaft', 'Steuern & Gebühren');
+  `,
 ];
 
 const SEED_CATEGORIES: Array<[string, string]> = [

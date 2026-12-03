@@ -25,7 +25,8 @@ import {
   setCategory,
   summary,
 } from "./services.js";
-import { dashboardData, reviewData, widgetHtml } from "./widgets.js";
+import { categoriesFor, categoryDetail, dashboard, suggestBudgets } from "./analytics.js";
+import { reviewData, widgetHtml } from "./widgets.js";
 
 const VERSION = "0.1.0";
 
@@ -53,6 +54,15 @@ Typical flows:
 - Analyse: summary / net_worth / mortgage_overview / portfolio; for anything else use query (read-only SQL, schema in the tool description). Use show_dashboard when the user wants to see an overview.
 - Files dropped on the web upload page that could not be auto-imported (depot statements, other banks) appear in list_inbox.
 Never guess transfers: transfers between own accounts belong to 'Umbuchung' (excluded from spending).`;
+
+function setOneOff(db: DB, ids: number[], oneOff: boolean | null) {
+  const upd = db.prepare("UPDATE transactions SET one_off = ? WHERE id = ?");
+  let n = 0;
+  db.transaction(() => {
+    for (const id of ids) n += upd.run(oneOff == null ? null : oneOff ? 1 : 0, id).changes;
+  })();
+  return n;
+}
 
 export function createMcpServer(db: DB, ro: DB): McpServer {
   const server = new McpServer({ name: "lukb-finance", version: VERSION }, { instructions: INSTRUCTIONS });
@@ -348,18 +358,67 @@ export function createMcpServer(db: DB, ro: DB): McpServer {
       inputSchema: {
         name: z.string(),
         kind: z.enum(["expense", "income", "transfer", "investment", "mortgage_interest", "mortgage_amortization", "ignore"]),
-        budget_monthly: z.number().nullable().optional(),
+        budget_monthly: z.number().nullable().optional().describe("Monthly budget in CHF; null removes it, omitted keeps it"),
+        cost_type: z.enum(["fixed", "variable"]).optional().describe("Fixed costs (rent/interest, insurance, subscriptions…) vs. variable spending"),
+        one_off: z.boolean().optional().describe("Bookings in this category are one-off by default (gifts, renovations, taxes); shown apart from regular spending"),
         rename_to: z.string().optional(),
       },
     },
-    async ({ name, kind, budget_monthly, rename_to }) => {
+    async ({ name, kind, budget_monthly, cost_type, one_off, rename_to }) => {
       const parent = (rename_to ?? name).includes("/") ? (rename_to ?? name).split("/")[0] : null;
       db.prepare(
-        `INSERT INTO categories (name, kind, parent, budget_monthly_cents) VALUES (?,?,?,?)
-         ON CONFLICT(name) DO UPDATE SET kind = excluded.kind, budget_monthly_cents = COALESCE(excluded.budget_monthly_cents, budget_monthly_cents)`,
-      ).run(name, kind, name.includes("/") ? name.split("/")[0] : null, budget_monthly == null ? null : toCents(budget_monthly));
+        `INSERT INTO categories (name, kind, parent, budget_monthly_cents, cost_type, one_off) VALUES (@name, @kind, @parent, @budget, COALESCE(@cost_type, 'variable'), COALESCE(@one_off, 0))
+         ON CONFLICT(name) DO UPDATE SET kind = excluded.kind,
+           budget_monthly_cents = CASE WHEN @budget_set THEN excluded.budget_monthly_cents ELSE budget_monthly_cents END,
+           cost_type = COALESCE(@cost_type, cost_type), one_off = COALESCE(@one_off, one_off)`,
+      ).run({
+        name,
+        kind,
+        parent: name.includes("/") ? name.split("/")[0] : null,
+        budget: budget_monthly == null ? null : toCents(budget_monthly),
+        budget_set: budget_monthly === undefined ? 0 : 1,
+        cost_type: cost_type ?? null,
+        one_off: one_off == null ? null : one_off ? 1 : 0,
+      });
       if (rename_to) db.prepare("UPDATE categories SET name = ?, parent = ? WHERE name = ?").run(rename_to, parent, name);
       return ok({ category: rename_to ?? name, kind });
+    },
+  );
+
+  server.registerTool(
+    "set_one_off",
+    {
+      title: "Mark bookings as one-off",
+      description:
+        "Override whether bookings count as one-off (true) or regular (false); null falls back to the category default. One-off items (big trips, gifts, renovations) are shown apart from regular spending and income on the dashboard.",
+      inputSchema: { ids: z.array(z.number().int()).min(1), one_off: z.boolean().nullable() },
+    },
+    async ({ ids, one_off }) => ok({ updated: setOneOff(db, ids, one_off) }),
+  );
+
+  server.registerTool(
+    "suggest_budgets",
+    {
+      title: "Suggest monthly budgets",
+      description:
+        "Median monthly spending per expense category over the last complete months (regular items only), rounded up to CHF 10. With apply=true the suggestions are stored as budgets (optionally only for the listed categories).",
+      inputSchema: {
+        months: z.number().int().min(3).max(36).optional(),
+        apply: z.boolean().optional(),
+        categories: z.array(z.string()).optional(),
+        only_variable: z.boolean().optional().describe("Default true: budgets for variable spending only"),
+      },
+    },
+    async ({ months, apply, categories, only_variable }) => {
+      const today = new Date().toISOString().slice(0, 10);
+      let list = suggestBudgets(db, today, months ?? 12);
+      if (only_variable ?? true) list = list.filter((b) => b.cost_type === "variable");
+      if (categories?.length) list = list.filter((b) => categories.includes(b.category));
+      if (apply) {
+        const upd = db.prepare("UPDATE categories SET budget_monthly_cents = ? WHERE name = ?");
+        for (const b of list) upd.run(toCents(b.suggested), b.category);
+      }
+      return ok({ applied: Boolean(apply), budgets: list });
     },
   );
 
@@ -702,8 +761,16 @@ imports, inbox_files.`,
       annotations: { readOnlyHint: true },
     },
     async ({ months }) => {
-      const data = dashboardData(db, months ?? 6);
-      return ok(data, `Dashboard rendered. Current month: income ${data.current.totals.income}, spending ${data.current.totals.spending}, uncategorised ${data.current.totals.uncategorized_count}.`);
+      const d = dashboard(db, months ?? 12);
+      const k = d.kpis;
+      const r = k.rolling_12m;
+      const stale = d.freshness.filter((f) => f.status === "stale" || f.status === "missing").map((f) => f.name);
+      return ok(
+        d,
+        `Dashboard rendered. Last complete month ${k.last_month.month}: income ${k.last_month.income}, regular spending ${k.last_month.spending} (+ one-off ${k.last_month.one_off}), savings rate ${k.last_month.savings_rate ?? "–"}%, invested ${k.last_month.invested}. ` +
+          `12M: income ${r.income}, spending ${r.spending}, one-off ${r.one_off}, savings rate ${r.savings_rate ?? "–"}%, invested ${r.invested}. Net worth ${k.net_worth.now} (12M change ${k.net_worth.change_12m ?? "–"}).` +
+          (stale.length ? ` Stale data: ${stale.join(", ")}.` : ""),
+      );
     },
   );
 
@@ -727,7 +794,42 @@ imports, inbox_files.`,
     server,
     "ui_dashboard_data",
     { title: "Dashboard data", description: "Widget helper", inputSchema: { months: z.number().int().min(1).max(36).optional() }, _meta: { ui: { resourceUri: DASHBOARD_URI, visibility: ["app"] } }, annotations: { readOnlyHint: true } },
-    async ({ months }) => ok(dashboardData(db, months ?? 6)),
+    async ({ months }) => ok(dashboard(db, months ?? 12)),
+  );
+  registerAppTool(
+    server,
+    "ui_categories",
+    {
+      title: "Spending by group for a period",
+      description: "Widget helper",
+      inputSchema: { period: z.string().regex(/^(\d{4}-\d{2}|12m)$/) },
+      _meta: { ui: { resourceUri: DASHBOARD_URI, visibility: ["app"] } },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ period }) => ok(categoriesFor(db, period)),
+  );
+  registerAppTool(
+    server,
+    "ui_category_detail",
+    {
+      title: "Category drill-down",
+      description: "Widget helper",
+      inputSchema: { group: z.string(), from: z.string(), to: z.string() },
+      _meta: { ui: { resourceUri: DASHBOARD_URI, visibility: ["app"] } },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ group, from, to }) => ok(categoryDetail(db, group, from, to)),
+  );
+  registerAppTool(
+    server,
+    "ui_set_one_off",
+    {
+      title: "Mark bookings as one-off",
+      description: "Widget helper",
+      inputSchema: { ids: z.array(z.number().int()).min(1), one_off: z.boolean().nullable() },
+      _meta: { ui: { resourceUri: DASHBOARD_URI, visibility: ["app"] } },
+    },
+    async ({ ids, one_off }) => ok({ updated: setOneOff(db, ids, one_off) }),
   );
   registerAppTool(
     server,
