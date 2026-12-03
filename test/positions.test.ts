@@ -73,3 +73,22 @@ describe("delete import", () => {
     expect(r2.rowsNew).toBe(12);
   });
 });
+
+describe("rules with set_payee", () => {
+  it("still match after the display payee was renamed", async () => {
+    const { applyRules } = await import("../src/rules.js");
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO accounts (key,name,type) VALUES ('privat','Privat','checking')").run();
+    const cat = db.prepare("SELECT id FROM categories WHERE name = 'Diverses'").get() as { id: number };
+    db.prepare("INSERT INTO rules (field, match, pattern, direction, category_id, set_payee, priority) VALUES ('payee','regex','^Post (CH|ONLINE)','any',?,'Post',10)").run(cat.id);
+    importStatement(db, {
+      accountId: 1,
+      via: "mcp",
+      text: 'Buchung;Valuta;Buchungstext;Detail;Belastung;Gutschrift;Saldo (CHF)\n01.11.26;01.11.26;"TWINT Belastung / 3000000099 POST ONLINE, ZOLLIKOFEN 01.11.26 / 08:00:00";;2.20;;97.80\n',
+    });
+    const row = () => db.prepare("SELECT payee, payee_raw, category_id FROM transactions").get() as { payee: string; payee_raw: string; category_id: number };
+    expect(row()).toMatchObject({ payee: "Post", payee_raw: "POST ONLINE", category_id: cat.id });
+    applyRules(db, { scope: "rule" });
+    expect(row().category_id).toBe(cat.id);
+  });
+});

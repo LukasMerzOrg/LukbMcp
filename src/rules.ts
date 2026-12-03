@@ -20,6 +20,7 @@ export interface TxLike {
   account_id: number;
   amount_cents: number;
   payee: string | null;
+  payee_raw?: string | null;
   description: string;
   raw_type: string | null;
   card_last4: string | null;
@@ -40,18 +41,23 @@ export function compileRule(r: RuleRow): Matcher {
     const abs = Math.abs(tx.amount_cents);
     if (r.min_cents != null && abs < r.min_cents) return false;
     if (r.max_cents != null && abs > r.max_cents) return false;
-    const raw =
-      r.field === "payee" ? (tx.payee ?? "") : r.field === "description" ? tx.description : r.field === "raw_type" ? (tx.raw_type ?? "") : (tx.card_last4 ?? "");
-    if (pat instanceof RegExp) return pat.test(raw);
-    const v = fold(raw);
-    switch (r.match) {
-      case "equals":
-        return v === pat;
-      case "starts_with":
-        return v.startsWith(pat);
-      default:
-        return v.includes(pat);
-    }
+    // payee rules look at the bank's original payee and the (possibly renamed) display payee
+    const values =
+      r.field === "payee"
+        ? Array.from(new Set([tx.payee_raw ?? tx.payee ?? "", tx.payee ?? ""]))
+        : [r.field === "description" ? tx.description : r.field === "raw_type" ? (tx.raw_type ?? "") : (tx.card_last4 ?? "")];
+    return values.some((raw) => {
+      if (pat instanceof RegExp) return pat.test(raw);
+      const v = fold(raw);
+      switch (r.match) {
+        case "equals":
+          return v === pat;
+        case "starts_with":
+          return v.startsWith(pat);
+        default:
+          return v.includes(pat);
+      }
+    });
   };
 }
 
@@ -89,7 +95,7 @@ export function applyRules(db: DB, opts: { scope?: "uncategorized" | "rule"; ids
     where += ` AND id IN (${opts.ids.map(() => "?").join(",")})`;
     params.push(...opts.ids);
   }
-  const rows = db.prepare(`SELECT id, account_id, amount_cents, payee, description, raw_type, card_last4, category_id, rule_id FROM transactions WHERE ${where}`).all(...params) as Array<TxLike & { id: number; category_id: number | null; rule_id: number | null }>;
+  const rows = db.prepare(`SELECT id, account_id, amount_cents, payee, payee_raw, description, raw_type, card_last4, category_id, rule_id FROM transactions WHERE ${where}`).all(...params) as Array<TxLike & { id: number; category_id: number | null; rule_id: number | null }>;
   const upd = db.prepare(
     "UPDATE transactions SET category_id = ?, category_source = 'rule', rule_id = ?, payee = COALESCE(?, payee), suggested_category_id = NULL, suggestion_source = NULL, suggestion_confidence = NULL WHERE id = ?",
   );

@@ -1,6 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "node:fs";
 import path from "node:path";
+import { extractDetails } from "./parsers/lukb.js";
 
 export type DB = Database.Database;
 
@@ -206,6 +207,10 @@ const MIGRATIONS: string[] = [
   INSERT INTO rules (field, match, pattern, direction, category_id, priority, created_by)
     SELECT 'payee','equals','','debit', id, 900, 'seed' FROM categories WHERE name = 'Unbekannt (Export ohne Empfänger)';
   `,
+  /* 3: keep the bank's original payee so display renames never break rules */ `
+  ALTER TABLE transactions ADD COLUMN payee_raw TEXT;
+  UPDATE transactions SET payee_raw = payee;
+  `,
 ];
 
 const SEED_CATEGORIES: Array<[string, string]> = [
@@ -275,6 +280,23 @@ const SEED_RULES: Array<{ field: string; match: string; pattern: string; categor
   { field: "description", match: "regex", pattern: "3a|Säule 3a|Vorsorge 3a|VIAC|frankly|finpension", category: "Säule 3a", direction: "debit", priority: 30 },
 ];
 
+/**
+ * Rows whose payee was overwritten by a rule's set_payee before payee_raw
+ * existed: re-derive the bank's payee from the booking text.
+ */
+function restoreRenamedPayees(db: DB) {
+  const renamed = db
+    .prepare("SELECT id, tx_type, description FROM transactions WHERE payee IN (SELECT set_payee FROM rules WHERE set_payee IS NOT NULL)")
+    .all() as Array<{ id: number; tx_type: string | null; description: string }>;
+  const upd = db.prepare("UPDATE transactions SET payee_raw = ? WHERE id = ?");
+  for (const r of renamed) {
+    const m = r.description.match(/^(.*?)\s*\/\s*(\d{6,})\s*(.*)$/s);
+    const rest = (m ? m[3] : r.description).trim();
+    const raw = extractDetails(r.tx_type ?? "other", rest).payee;
+    if (raw) upd.run(raw, r.id);
+  }
+}
+
 export function openDb(file: string): DB {
   if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = new Database(file);
@@ -290,6 +312,7 @@ function migrate(db: DB) {
     db.transaction(() => {
       db.exec(MIGRATIONS[v]);
       if (v === 0) seed(db);
+      if (v === 2) restoreRenamedPayees(db);
       db.pragma(`user_version = ${v + 1}`);
     })();
   }

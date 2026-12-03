@@ -77,9 +77,9 @@ export function importStatement(db: DB, opts: ImportOptions): ImportReport {
 
   const ins = db.prepare(`INSERT INTO transactions
     (account_id, import_id, dedupe_key, booking_date, value_date, tx_date, tx_time, amount_cents, currency,
-     orig_amount_cents, orig_currency, fx_rate, balance_cents, tx_type, raw_type, bank_ref, payee, payee_norm,
+     orig_amount_cents, orig_currency, fx_rate, balance_cents, tx_type, raw_type, bank_ref, payee, payee_raw, payee_norm,
      description, detail, card_last4)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
   const insSnap = db.prepare(
     "INSERT INTO balance_snapshots (account_id, date, balance_cents, source) VALUES (?,?,?, 'csv') ON CONFLICT(account_id, date, source) DO UPDATE SET balance_cents = excluded.balance_cents",
   );
@@ -95,7 +95,7 @@ export function importStatement(db: DB, opts: ImportOptions): ImportReport {
       const r = ins.run(
         account.id, base.importId, dedupeKey(t), t.bookingDate, t.valueDate ?? null, t.txDate ?? null, t.txTime ?? null,
         t.amountCents, t.currency, t.origAmountCents ?? null, t.origCurrency ?? null, t.fxRate ?? null, t.balanceCents ?? null,
-        t.txType, t.rawType, t.bankRef ?? null, t.payee ?? null, normalisePayee(t.payee) ?? null, t.description, t.detail ?? null,
+        t.txType, t.rawType, t.bankRef ?? null, t.payee ?? null, t.payee ?? null, normalisePayee(t.payee) ?? null, t.description, t.detail ?? null,
         t.cardLast4 ?? null,
       );
       ids.push(Number(r.lastInsertRowid));
