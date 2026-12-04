@@ -347,6 +347,18 @@ export function netWorthHistory(db: DB, from: string, to: string) {
   for (let i = perDate.length - 1; i >= 0; i--) for (const a of perDate[i]) if (a.balance != null && a.type !== "mortgage") earliest.set(a.account, a.balance);
   // Depot / 3a: before the first holdings record only the cash leg is known (bank CSV balance of the depot
   // account), which leaves out the securities. Carry the earliest market value back instead.
+  // Bank accounts opened later (a new savings account): before their first known balance they held the
+  // opening balance (first balance minus the bookings up to it), usually 0 — not their first balance.
+  const opening = new Map<string, number>();
+  for (const r of db
+    .prepare(
+      `SELECT a.key, s.balance_cents - COALESCE((SELECT SUM(t.amount_cents) FROM transactions t WHERE t.account_id = a.id AND t.booking_date <= s.date), 0) AS open_c
+       FROM accounts a JOIN balance_snapshots s ON s.account_id = a.id
+       WHERE s.date = (SELECT MIN(date) FROM balance_snapshots x WHERE x.account_id = a.id AND x.source <> 'holdings') AND s.source <> 'holdings'
+         AND EXISTS (SELECT 1 FROM transactions t WHERE t.account_id = a.id)`,
+    )
+    .all() as Array<{ key: string; open_c: number }>)
+    opening.set(r.key, r.open_c / 100);
   const isDepot = (type: string) => type === "investment" || type === "pillar3a";
   const firstHoldings = new Map<string, number>();
   for (let i = perDate.length - 1; i >= 0; i--)
@@ -367,6 +379,8 @@ export function netWorthHistory(db: DB, from: string, to: string) {
         } else if (isDepot(a.type) && a.source !== "holdings" && firstHoldings.has(a.account)) {
           v = firstHoldings.get(a.account)!;
           estimated = true;
+        } else if (v == null && opening.has(a.account)) {
+          v = opening.get(a.account)!;
         } else if (v == null && earliest.has(a.account)) {
           v = earliest.get(a.account)!;
           estimated = true;

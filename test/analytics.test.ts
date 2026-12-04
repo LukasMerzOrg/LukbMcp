@@ -76,6 +76,19 @@ describe("net worth history", () => {
     // the forecast starts where the history ends: no jump at today
     expect(pts[pts.length - 1].net_worth).toBeCloseTo(start.net_worth, 0);
   });
+
+  it("counts a savings account opened later as its opening balance before, not its first balance", () => {
+    const db = syntheticDb(today);
+    db.prepare("INSERT INTO accounts (key, name, type) VALUES ('sparen-neu', 'Neues Sparkonto', 'savings')").run();
+    const id = (db.prepare("SELECT id FROM accounts WHERE key = 'sparen-neu'").get() as { id: number }).id;
+    db.prepare(
+      "INSERT INTO transactions (account_id, dedupe_key, booking_date, amount_cents, currency, payee, description, balance_cents) VALUES (?, 'n1', '2026-11-10', 5000000, 'CHF', 'Übertrag', 'Übertrag', 5000000)",
+    ).run(id);
+    db.prepare("INSERT INTO balance_snapshots (account_id, date, balance_cents, source) VALUES (?, '2026-11-10', 5000000, 'csv')").run(id);
+    const pts = netWorthHistory(db, "2026-10-01", "2026-11-30").points;
+    const without = (p: (typeof pts)[number]) => p.liquid;
+    expect(without(pts[1]) - without(pts[0])).toBeGreaterThan(45000); // the 50k appear in November, not in October already
+  });
 });
 
 describe("net worth forecast", () => {
