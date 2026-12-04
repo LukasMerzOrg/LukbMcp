@@ -342,9 +342,17 @@ export function netWorthHistory(db: DB, from: string, to: string) {
   const tranches = db.prepare("SELECT principal_cents, start_date FROM mortgage_tranches WHERE is_active = 1").all() as Array<{ principal_cents: number; start_date: string | null }>;
   const perDate = ends.map((d) => latestBalances(db, d));
   const keys = perDate[0]?.map((a) => a.account) ?? [];
-  // earliest known value per account (for backward carry)
+  // Earliest known value per account (for backward carry). Taken from all data, not only the requested
+  // range, so that a point's value does not depend on which range it was asked for in.
   const earliest = new Map<string, number>();
-  for (let i = perDate.length - 1; i >= 0; i--) for (const a of perDate[i]) if (a.balance != null && a.type !== "mortgage") earliest.set(a.account, a.balance);
+  for (const r of db
+    .prepare(
+      `SELECT a.key, (SELECT s.balance_cents FROM balance_snapshots s WHERE s.account_id = a.id AND s.source <> 'holdings'
+                       ORDER BY s.date, CASE s.source WHEN 'manual' THEN 0 ELSE 1 END LIMIT 1) AS c
+       FROM accounts a WHERE a.type <> 'mortgage'`,
+    )
+    .all() as Array<{ key: string; c: number | null }>)
+    if (r.c != null) earliest.set(r.key, r.c / 100);
   // Depot / 3a: before the first holdings record only the cash leg is known (bank CSV balance of the depot
   // account), which leaves out the securities. Carry the earliest market value back instead.
   // Bank accounts opened later (a new savings account): before their first known balance they held the
@@ -361,8 +369,13 @@ export function netWorthHistory(db: DB, from: string, to: string) {
     opening.set(r.key, r.open_c / 100);
   const isDepot = (type: string) => type === "investment" || type === "pillar3a";
   const firstHoldings = new Map<string, number>();
-  for (let i = perDate.length - 1; i >= 0; i--)
-    for (const a of perDate[i]) if (isDepot(a.type) && a.source === "holdings" && a.balance != null) firstHoldings.set(a.account, a.balance);
+  for (const r of db
+    .prepare(
+      `SELECT a.key, SUM(h.market_value_cents) AS c FROM accounts a JOIN holdings h ON h.account_id = a.id
+       WHERE h.date = (SELECT MIN(date) FROM holdings x WHERE x.account_id = a.id) GROUP BY a.id`,
+    )
+    .all() as Array<{ key: string; c: number }>)
+    firstHoldings.set(r.key, r.c / 100);
   const groupOf = (type: string) =>
     ({ checking: "liquid", savings: "liquid", cash: "liquid", credit_card: "liquid", investment: "invested", pillar3a: "invested", other: "property", mortgage: "mortgage" })[type] ?? "liquid";
   return {

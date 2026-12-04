@@ -84,6 +84,8 @@ describe("net worth history", () => {
     expect(pts[0].estimated).toBe(true);
     // the forecast starts where the history ends: no jump at today
     expect(pts[pts.length - 1].net_worth).toBeCloseTo(start.net_worth, 0);
+    // a point does not depend on the range it is asked for in
+    expect(netWorthHistory(db, "2026-10-01", "2026-10-31").points[0].net_worth).toBe(pts[0].net_worth);
   });
 
   it("counts a savings account opened later as its opening balance before, not its first balance", () => {
