@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { categoriesFor, categoryDetail, dashboard, dataFreshness, forecastNetWorth, investedRows, monthlySeries, recurringPayments, suggestBudgets } from "../src/analytics.js";
+import { categoriesFor, categoryDetail, dashboard, dataFreshness, forecastNetWorth, investedRows, monthlySeries, netWorthHistory, recurringPayments, suggestBudgets } from "../src/analytics.js";
 import { syntheticDb } from "./helpers/synthetic.js";
 
 const today = "2026-12-03";
@@ -61,6 +61,20 @@ describe("dashboard analytics", () => {
     expect(f.find((x) => x.account === "3a")?.status).toBe("missing");
     expect(f.find((x) => x.account === "privat")?.status).toBe("ok");
     expect(f.find((x) => x.account === "haus")?.status).toBe("manual");
+  });
+});
+
+describe("net worth history", () => {
+  it("carries the first depot market value back instead of the depot's cash balance", () => {
+    const db = syntheticDb(today);
+    db.prepare("INSERT INTO balance_snapshots (account_id, date, balance_cents, source) VALUES (3, '2026-10-01', 100, 'csv'), (3, '2026-12-02', -1409, 'csv')").run();
+    db.prepare("INSERT INTO holdings (account_id, date, name, quantity, price, currency, market_value_cents) VALUES (3, '2026-12-02', 'Fonds', 100, 300, 'CHF', 3000000)").run();
+    const pts = netWorthHistory(db, "2026-10-01", today).points;
+    const start = forecastNetWorth(db, { years: 1, simulations: 100 }, today).start;
+    expect(pts.map((p) => p.invested)).toEqual([30000, 30000, 30000]);
+    expect(pts[0].estimated).toBe(true);
+    // the forecast starts where the history ends: no jump at today
+    expect(pts[pts.length - 1].net_worth).toBeCloseTo(start.net_worth, 0);
   });
 });
 

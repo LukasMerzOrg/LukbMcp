@@ -345,6 +345,12 @@ export function netWorthHistory(db: DB, from: string, to: string) {
   // earliest known value per account (for backward carry)
   const earliest = new Map<string, number>();
   for (let i = perDate.length - 1; i >= 0; i--) for (const a of perDate[i]) if (a.balance != null && a.type !== "mortgage") earliest.set(a.account, a.balance);
+  // Depot / 3a: before the first holdings record only the cash leg is known (bank CSV balance of the depot
+  // account), which leaves out the securities. Carry the earliest market value back instead.
+  const isDepot = (type: string) => type === "investment" || type === "pillar3a";
+  const firstHoldings = new Map<string, number>();
+  for (let i = perDate.length - 1; i >= 0; i--)
+    for (const a of perDate[i]) if (isDepot(a.type) && a.source === "holdings" && a.balance != null) firstHoldings.set(a.account, a.balance);
   const groupOf = (type: string) =>
     ({ checking: "liquid", savings: "liquid", cash: "liquid", credit_card: "liquid", investment: "invested", pillar3a: "invested", other: "property", mortgage: "mortgage" })[type] ?? "liquid";
   return {
@@ -358,6 +364,9 @@ export function netWorthHistory(db: DB, from: string, to: string) {
           const started = tranches.filter((t) => !t.start_date || t.start_date <= date);
           const set = started.length ? started : tranches; // the loan existed before the current tranches started (refinancing)
           v = set.length ? -set.reduce((s, t) => s + t.principal_cents, 0) / 100 : v;
+        } else if (isDepot(a.type) && a.source !== "holdings" && firstHoldings.has(a.account)) {
+          v = firstHoldings.get(a.account)!;
+          estimated = true;
         } else if (v == null && earliest.has(a.account)) {
           v = earliest.get(a.account)!;
           estimated = true;
