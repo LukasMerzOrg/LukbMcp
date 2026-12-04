@@ -535,6 +535,12 @@ export function dashboard(db: DB, months: number, todayIso?: string) {
   const nwNow = nwHistory.points[nwHistory.points.length - 1];
   const nwYearAgo = nwHistory.points.find((p) => p.month === addMonths(today, -12).slice(0, 7));
 
+  // year to date: 1 January up to today (the current month counts with what is booked so far)
+  const ytdFrom = `${today.slice(0, 4)}-01-01`;
+  const ytdRows = monthlySeries(db, ytdFrom, today);
+  const prevYearEnd = `${Number(today.slice(0, 4)) - 1}-12-31`;
+  const nwYearStart = netWorthHistory(db, `${Number(today.slice(0, 4)) - 1}-12-01`, prevYearEnd).points[0];
+
   const lastBooking = (db.prepare("SELECT MAX(booking_date) AS d FROM transactions").get() as { d: string | null }).d;
 
   return {
@@ -547,7 +553,14 @@ export function dashboard(db: DB, months: number, todayIso?: string) {
       current_month: { ...current, salary_pending: salaryPending, through: today },
       rolling_12m: { from: y12From, to: lastEnd, ...sumRows(last12) },
       previous_12m: { from: prevYearFrom, to: prevYearTo, ...sumRows(prev12) },
-      net_worth: { now: nwNow?.net_worth ?? null, year_ago: nwYearAgo?.net_worth ?? null, change_12m: nwNow && nwYearAgo ? Math.round((nwNow.net_worth - nwYearAgo.net_worth) * 100) / 100 : null },
+      ytd: { from: ytdFrom, to: today, ...sumRows(ytdRows) },
+      net_worth: {
+        now: nwNow?.net_worth ?? null,
+        year_ago: nwYearAgo?.net_worth ?? null,
+        change_12m: nwNow && nwYearAgo ? Math.round((nwNow.net_worth - nwYearAgo.net_worth) * 100) / 100 : null,
+        year_start: nwYearStart?.net_worth ?? null,
+        change_ytd: nwNow && nwYearStart ? Math.round((nwNow.net_worth - nwYearStart.net_worth) * 100) / 100 : null,
+      },
     },
     monthly: series.filter((r) => r.month >= chartFrom.slice(0, 7)),
     categories: {

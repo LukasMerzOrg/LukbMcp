@@ -789,7 +789,9 @@ imports, inbox_files.`,
       return ok(
         d,
         `Dashboard rendered. Last complete month ${k.last_month.month}: income ${k.last_month.income}, regular spending ${k.last_month.spending} (+ one-off ${k.last_month.one_off}), savings rate ${k.last_month.savings_rate ?? "–"}%, invested ${k.last_month.invested}. ` +
-          `12M: income ${r.income}, spending ${r.spending}, one-off ${r.one_off}, savings rate ${r.savings_rate ?? "–"}%, invested ${r.invested}. Net worth ${k.net_worth.now} (12M change ${k.net_worth.change_12m ?? "–"}).` +
+          `12M: income ${r.income}, spending ${r.spending}, one-off ${r.one_off}, savings rate ${r.savings_rate ?? "–"}%, invested ${r.invested}. ` +
+          `YTD (${k.ytd.from}…${k.ytd.to}): income ${k.ytd.income} (+ one-off ${k.ytd.income_one_off}), spending ${k.ytd.spending}, one-off ${k.ytd.one_off}, savings rate ${k.ytd.savings_rate ?? "–"}% (all-in ${k.ytd.savings_rate_all_in ?? "–"}%). ` +
+          `Net worth ${k.net_worth.now} (12M change ${k.net_worth.change_12m ?? "–"}, YTD change ${k.net_worth.change_ytd ?? "–"}).` +
           (stale.length ? ` Stale data: ${stale.join(", ")}.` : ""),
       );
     },

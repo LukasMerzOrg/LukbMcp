@@ -493,13 +493,14 @@ function render() {
     ? h("div", { class: "notice" }, `Veraltete Daten: ${stale.map((f: Data) => `${f.name}${f.age_days != null ? ` (${f.age_days} T.)` : ""}`).join(", ")}`)
     : null;
 
+  const Y = k.ytd;
   const kpis = h(
     "div",
     { class: "kpis" },
-    kpi(`Einnahmen ${monthName(L.month)}`, chf(L.income, 0), [`Ø 12M ${chf(R.avg.income, 0)}`, L.income_one_off ? `+ einmalig ${chf(L.income_one_off, 0)}` : null]),
-    kpi(`Ausgaben ${monthName(L.month)}`, chf(L.spending, 0), [`fix ${chf(L.fixed, 0)} · variabel ${chf(L.variable, 0)}`, L.one_off ? `+ einmalig ${chf(L.one_off, 0)}` : `Ø 12M ${chf(R.avg.spending, 0)}`]),
-    kpi(`Sparquote ${monthShort(L.month)}`, pct(L.savings_rate), [`12M ${pct(R.savings_rate)} · inkl. einmalig ${pct(R.savings_rate_all_in)}`, `investiert Ø ${chf(R.avg.invested, 0)}/Mt`], L.savings_rate == null ? "" : L.savings_rate >= 0 ? "pos" : "neg"),
-    kpi("Nettovermögen", chf(d.net_worth.net_worth, 0), [k.net_worth.change_12m != null ? `12M ${signed(k.net_worth.change_12m)}` : null, `Hypothek ${chf(d.net_worth.mortgages, 0)}`]),
+    kpi(`Einnahmen ${monthName(L.month)}`, chf(L.income, 0), [`Ø 12M ${chf(R.avg.income, 0)}`, L.income_one_off ? `+ einmalig ${chf(L.income_one_off, 0)}` : null, `YTD ${chf(Y.income, 0)}${Y.income_one_off ? ` + einmalig ${chf(Y.income_one_off, 0)}` : ""}`]),
+    kpi(`Ausgaben ${monthName(L.month)}`, chf(L.spending, 0), [`fix ${chf(L.fixed, 0)} · variabel ${chf(L.variable, 0)}`, L.one_off ? `+ einmalig ${chf(L.one_off, 0)}` : `Ø 12M ${chf(R.avg.spending, 0)}`, `YTD ${chf(Y.spending, 0)}${Y.one_off ? ` + einmalig ${chf(Y.one_off, 0)}` : ""}`]),
+    kpi(`Sparquote ${monthShort(L.month)}`, pct(L.savings_rate), [`12M ${pct(R.savings_rate)} · inkl. einmalig ${pct(R.savings_rate_all_in)}`, `YTD ${pct(Y.savings_rate)} · inkl. einmalig ${pct(Y.savings_rate_all_in)}`, `investiert Ø ${chf(R.avg.invested, 0)}/Mt`], L.savings_rate == null ? "" : L.savings_rate >= 0 ? "pos" : "neg"),
+    kpi("Nettovermögen", chf(d.net_worth.net_worth, 0), [k.net_worth.change_12m != null ? `12M ${signed(k.net_worth.change_12m)}` : null, k.net_worth.change_ytd != null ? `YTD ${signed(k.net_worth.change_ytd)}` : null, `Hypothek ${chf(d.net_worth.mortgages, 0)}`]),
   );
   const currentStrip = h(
     "div",

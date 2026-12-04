@@ -36,6 +36,15 @@ describe("dashboard analytics", () => {
     expect(d.net_worth_history[0].estimated).toBe(true); // property value carried backwards
   });
 
+  it("adds year-to-date totals and the net worth change since 1 January", () => {
+    const d = dashboard(db, 12, today);
+    const ytd = monthlySeries(db, "2026-01-01", today);
+    expect(d.kpis.ytd.months).toBe(12);
+    expect(d.kpis.ytd.income).toBeCloseTo(ytd.reduce((s, r) => s + r.income, 0), 2);
+    expect(d.kpis.ytd.income_one_off).toBe(20000);
+    expect(d.kpis.net_worth.change_ytd).not.toBeNull();
+  });
+
   it("drills down into a category group", () => {
     const v = categoriesFor(db, "2026-11", today);
     const food = v.groups.find((g) => g.group === "Lebensmittel")!;
