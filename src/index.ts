@@ -32,7 +32,7 @@ async function main() {
       mcpAuthMetadataRouter({
         oauthMetadata: meta as any,
         resourceServerUrl: resourceUrl,
-        resourceName: "LUKB Finance MCP",
+        resourceName: "Finance MCP",
         scopesSupported: config.auth.scopes,
       } as any),
     );
@@ -66,7 +66,7 @@ async function main() {
   app.all("/mcp", (_req, res) => res.status(405).set("allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null }));
 
   app.listen(config.port, config.host, () => {
-    console.log(`lukb-finance listening on ${config.host}:${config.port} (public ${config.publicUrl})`);
+    console.log(`finance-mcp listening on ${config.host}:${config.port} (public ${config.publicUrl})`);
     console.log(`  MCP:    ${resourceUrl.href}`);
     console.log(`  Upload: ${new URL("/upload/", config.publicUrl).href}`);
   });

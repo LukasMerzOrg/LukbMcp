@@ -1,7 +1,7 @@
 {
-  "name": "lukb-finance-mcp",
+  "name": "finance-mcp",
   "version": "0.1.0",
-  "description": "Self-hosted personal finance store (LUKB CSV imports, investments, mortgages) exposed to Claude via MCP + MCP Apps widgets",
+  "description": "Self-hosted personal finance MCP server: bank statement import, categorisation rules, investments and mortgages, with OAuth and MCP Apps dashboards for Claude",
   "scripts": {
     "dev": "npm run build:widgets && AUTH_MODE=none UPLOAD_REQUIRE_HEADER= tsx watch src/index.ts",
     "build": "node scripts/build.mjs",
@@ -12,13 +12,13 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/LukasMerzOrg/lukbmcp.git"
+    "url": "git+https://github.com/LukasMerzOrg/finance-mcp.git"
   },
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/LukasMerzOrg/lukbmcp/issues"
+    "url": "https://github.com/LukasMerzOrg/finance-mcp/issues"
   },
-  "homepage": "https://github.com/LukasMerzOrg/lukbmcp#readme",
+  "homepage": "https://github.com/LukasMerzOrg/finance-mcp#readme",
   "dependencies": {
     "@modelcontextprotocol/core": "^2.4.0",
     "@modelcontextprotocol/express": "^2.0.2",
@@ -47,5 +47,6 @@
   "type": "module",
   "engines": {
     "node": ">=22"
-  }
+  },
+  "author": "Lukas Merz"
 }

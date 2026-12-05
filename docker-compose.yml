@@ -1,11 +1,11 @@
 services:
-  lukb-finance:
+  finance-mcp:
     build: .
-    image: ghcr.io/lukasmerzorg/lukbmcp:latest
-    container_name: lukb-finance
+    image: ghcr.io/lukasmerzorg/finance-mcp:latest
+    container_name: finance-mcp
     restart: unless-stopped
     env_file: .env
     volumes:
-      - /mnt/user/appdata/lukb-finance:/data
+      - /mnt/user/appdata/finance-mcp:/data
     ports:
       - "8787:8787"

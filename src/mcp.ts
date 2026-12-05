@@ -47,7 +47,7 @@ function monthStart(offsetMonths = 0) {
 }
 const today = () => new Date().toISOString().slice(0, 10);
 
-const INSTRUCTIONS = `Personal finance store for Lukas' household (self-hosted). Amounts are CHF; negative = money out.
+const INSTRUCTIONS = `Personal finance store for a self-hosted household. Amounts are CHF; negative = money out.
 Typical flows:
 - Import: when the user drops a bank CSV in the chat, pass its raw text to import_statement (account defaults to the main checking account). Then call review_transactions or list_transactions(uncategorized=true).
 - Categorise: categorize(ids, category, rule=...) — prefer creating a rule for recurring payees so future imports categorise themselves. Don't invent categories; use list_categories, or upsert_category if a genuinely new one is needed.
