@@ -83,7 +83,7 @@ export function createVerifier(meta: Discovery, resourceUrl: string): OAuthToken
     async verifyAccessToken(token: string) {
       const hit = cache.get(token);
       if (hit && hit.until > Date.now()) return hit.info;
-      let info;
+      let info: ReturnType<typeof toInfo>;
       if (jwks && token.split(".").length === 3) {
         try {
           const { payload } = await jwtVerify(token, jwks, { issuer: [meta.issuer, meta.issuer.replace(/\/$/, "")], audience: audiences });

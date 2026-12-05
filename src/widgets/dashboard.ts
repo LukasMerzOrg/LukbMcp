@@ -371,7 +371,9 @@ function netWorthSection() {
     g.append(svg("line", { x1: x(tNow), x2: x(tNow), y1: padT, y2: H - padB, class: "now-line" }));
   }
   g.append(svg("polyline", { class: "nw-line", points: hist.map((p) => `${x(t(p.date))},${y(p.net_worth)}`).join(" ") }));
-  hist.forEach((p) => g.append(svg("circle", { cx: x(t(p.date)), cy: y(p.net_worth), r: 4, class: "hit-dot" }, title(`${monthName(p.month)}: ${chf(p.net_worth, 0)}${p.estimated ? " (teilweise geschätzt)" : ""}\nLiquidität ${chf(p.liquid, 0)} · Anlagen ${chf(p.invested, 0)} · Immobilie ${chf(p.property, 0)} · Hypothek ${chf(p.mortgage, 0)}`))));
+  for (const p of hist) {
+    g.append(svg("circle", { cx: x(t(p.date)), cy: y(p.net_worth), r: 4, class: "hit-dot" }, title(`${monthName(p.month)}: ${chf(p.net_worth, 0)}${p.estimated ? " (teilweise geschätzt)" : ""}\nLiquidität ${chf(p.liquid, 0)} · Anlagen ${chf(p.invested, 0)} · Immobilie ${chf(p.property, 0)} · Hypothek ${chf(p.mortgage, 0)}`)));
+  }
 
   const sel = (label: string, key: keyof typeof fcArgs, options: number[], fmt: (n: number) => string) =>
     h("label", { class: "ctl" }, label, h("select", { onchange: (e: Event) => updateForecast({ [key]: Number((e.target as HTMLSelectElement).value) }) }, ...options.map((o) => h("option", { value: o, selected: fcArgs[key] === o }, fmt(o)))));
