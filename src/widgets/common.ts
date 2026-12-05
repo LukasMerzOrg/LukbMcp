@@ -2,7 +2,7 @@ import { App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables } from
 import type { McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 
 export async function connectApp(name: string, onData: (data: any) => void): Promise<App> {
-  const app = new App({ name, version: "0.1.0" });
+  const app = new App({ name, version: "1.0.0" });
   const applyCtx = (ctx: Partial<McpUiHostContext> | undefined) => {
     if (!ctx) return;
     if (ctx.theme) applyDocumentTheme(ctx.theme);

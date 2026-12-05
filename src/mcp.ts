@@ -28,7 +28,7 @@ import {
 import { categoriesFor, categoryDetail, dashboard, forecastNetWorth, suggestBudgets } from "./analytics.js";
 import { reviewData, widgetHtml } from "./widgets.js";
 
-const VERSION = "0.1.0";
+const VERSION = "1.0.0";
 
 type Json = Record<string, unknown> | unknown[];
 const ok = (data: Json, text?: string) => ({

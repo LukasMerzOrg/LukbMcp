@@ -1,6 +1,6 @@
 {
   "name": "finance-mcp",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Self-hosted personal finance MCP server: bank statement import, categorisation rules, investments and mortgages, with OAuth and MCP Apps dashboards for Claude",
   "scripts": {
     "dev": "npm run build:widgets && AUTH_MODE=none UPLOAD_REQUIRE_HEADER= tsx watch src/index.ts",
